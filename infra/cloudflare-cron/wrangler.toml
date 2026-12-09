@@ -1,0 +1,13 @@
+name = "akai-expiry-cron"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# Runs every 15 minutes on Cloudflare Workers Free tier (keeps API awake & triggers expiry/reminder pass)
+crons = ["*/15 * * * *"]
+
+[vars]
+# Set to your Render API base URL (no trailing slash)
+API_BASE_URL = "https://akai-school-management-system.onrender.com"
+
+# Set secret via: npx wrangler secret put CRON_SECRET

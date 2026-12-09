@@ -25,6 +25,7 @@ import { saasPublicRouter } from './routes/saas-public.js';
 import { saasLicensesRouter } from './routes/saas-licenses.js';
 import { saasCustomerRouter } from './routes/saas-customer.js';
 import { saasSuperAdminRouter } from './routes/saas-super-admin.js';
+import { runExpiryAndRetryPass } from './saas/scheduler.js';
 import './types.js';
 
 function tokensMatch(supplied: string | undefined, expected: string | undefined): boolean {
@@ -105,14 +106,28 @@ export function createApp(redisClient?: Redis) {
   });
   apiRouter.use((req, res, next) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
-    // External machine-to-machine endpoints verify cryptographic signatures instead of browser CSRF cookies.
-    if (req.path === '/public/webhooks/whatsapp' || req.path.startsWith('/licenses/')) return next();
+    // External machine-to-machine endpoints verify cryptographic signatures or Bearer secrets instead of browser CSRF cookies.
+    if (req.path === '/public/webhooks/whatsapp' || req.path === '/internal/cron/run' || req.path.startsWith('/licenses/')) return next();
     const origin = req.get('Origin');
     const token = req.get('X-CSRF-Token');
     if (!origin || !corsOrigins.has(origin) || !tokensMatch(token, req.session.csrfToken)) {
       return res.status(403).json({ code: 'CSRF_REJECTED', message: 'The request could not be verified.', requestId: res.locals.requestId });
     }
     return next();
+  });
+  apiRouter.post('/internal/cron/run', rateLimit({ windowMs: 15 * 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }), async (req, res, next) => {
+    try {
+      if (!env.CRON_SECRET) {
+        return res.status(503).json({ code: 'CRON_NOT_CONFIGURED', message: 'Cron endpoint is not configured.', requestId: res.locals.requestId });
+      }
+      const auth = req.get('Authorization') || '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      if (!tokensMatch(token, env.CRON_SECRET)) {
+        return res.status(401).json({ code: 'CRON_UNAUTHORIZED', message: 'Invalid cron authorization.', requestId: res.locals.requestId });
+      }
+      const summary = await runExpiryAndRetryPass();
+      return res.json({ ok: true, ...summary });
+    } catch (e) { return next(e); }
   });
   apiRouter.use('/auth', sessionRouter);
   apiRouter.use('/public', saasPublicRouter);

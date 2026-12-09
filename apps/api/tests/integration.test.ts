@@ -394,5 +394,17 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     });
     assert.equal(actRes.status, 200);
     assert.equal(((await actRes.json()) as { active: boolean }).active, true);
+
+    // Cron endpoint rejects unauthenticated calls and succeeds with valid CRON_SECRET Bearer token
+    const cronDenied = await fetch(`${baseUrl}/api/v1/internal/cron/run`, { method: 'POST' });
+    assert.equal(cronDenied.status, 401);
+    if (env.CRON_SECRET) {
+      const cronOk = await fetch(`${baseUrl}/api/v1/internal/cron/run`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
+      });
+      assert.equal(cronOk.status, 200);
+      assert.equal(((await cronOk.json()) as { ok: boolean }).ok, true);
+    }
   });
 });

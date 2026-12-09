@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci && npm run build:contracts && npm run db:generate && npm run build --workspace @akai/api && npm run build --workspace @akai/web
-    startCommand: npm run db:migrate && npm start
+    startCommand: npm start
     healthCheckPath: /api/v1/readyz
     envVars:
       - key: APP_MODE
@@ -27,14 +27,14 @@ services:
         value: sandbox
       - key: WHATSAPP_ENCRYPTION_KEY
         generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
       - key: LICENSE_ACTIVE_KID
         value: k1
       - key: LICENSE_SIGNING_PRIVATE_KEY_PEM
         sync: false
       - key: DATABASE_URL
-        fromDatabase:
-          name: akai-school-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -74,9 +74,3 @@ services:
     name: akai-school-sessions
     plan: free
     maxmemoryPolicy: allkeys-lru
-
-databases:
-  - name: akai-school-db
-    plan: free
-    databaseName: akai
-    user: akai_app

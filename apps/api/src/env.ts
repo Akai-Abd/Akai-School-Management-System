@@ -22,6 +22,7 @@ const envSchema = z.object({
   SMTP_FROM: z.string().trim().min(1).optional(),
   WHATSAPP_PROVIDER: z.enum(['sandbox', 'meta']).default('sandbox'),
   WHATSAPP_ENCRYPTION_KEY: z.string().min(32).optional(),
+  CRON_SECRET: z.string().trim().transform((v) => (v === '' ? undefined : v)).refine((v) => !v || v.length >= 32, 'CRON_SECRET must be at least 32 characters.').optional(),
   LICENSE_SIGNING_PRIVATE_KEY_PEM: z.string().optional(),
   LICENSE_ACTIVE_KID: z.string().trim().min(1).max(24).default('k1'),
   LICENSE_PUBLIC_KEYS_JSON: z.string().optional(),
