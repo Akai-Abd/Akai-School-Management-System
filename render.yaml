@@ -3,7 +3,7 @@ services:
     name: akai-school-management-system
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build:contracts && npm run db:generate && npm run build --workspace @akai/api && npm run build --workspace @akai/web
+    buildCommand: npm ci --include=dev && npm run build:contracts && npm run db:generate && npm run build --workspace @akai/api && npm run build --workspace @akai/web
     startCommand: npm start
     healthCheckPath: /api/v1/readyz
     envVars:
@@ -58,7 +58,7 @@ services:
   - type: web
     name: akai-saas-admin
     runtime: static
-    buildCommand: npm ci && npm run build:contracts && npm run build --workspace @akai/saas-admin
+    buildCommand: npm ci --include=dev && npm run build:contracts && npm run build --workspace @akai/saas-admin
     staticPublishPath: apps/saas-admin/dist
     envVars:
       - key: NODE_VERSION
