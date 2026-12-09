@@ -948,3 +948,20 @@ saasSuperAdminRouter.get('/reports', async (_req, res, next) => {
     return res.json({ planBreakdown, orderStatuses, licenseStatuses, auditLogs });
   } catch (e) { return next(e); }
 });
+
+saasSuperAdminRouter.delete('/reports/audit-logs/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid audit log ID.', requestId: res.locals.requestId });
+    const deleted = await prisma.platformAuditLog.deleteMany({ where: { id: id.data } });
+    if (deleted.count === 0) return res.status(404).json({ code: 'AUDIT_LOG_NOT_FOUND', message: 'Audit log entry not found.', requestId: res.locals.requestId });
+    return res.json({ data: { deletedCount: deleted.count } });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.delete('/reports/audit-logs', async (_req, res, next) => {
+  try {
+    const deleted = await prisma.platformAuditLog.deleteMany({});
+    return res.json({ data: { deletedCount: deleted.count } });
+  } catch (e) { return next(e); }
+});

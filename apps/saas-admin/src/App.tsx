@@ -14,16 +14,21 @@ import {
 
 type SectionKey = 'overview' | 'customers' | 'plans' | 'upi' | 'orders' | 'licenses' | 'whatsapp' | 'reports';
 
-const NAV_ITEMS: Array<{ key: SectionKey; label: string; icon: string }> = [
-  { key: 'overview', label: 'Overview', icon: 'bi-speedometer2' },
-  { key: 'orders', label: 'Orders & UTR Verify', icon: 'bi-receipt-cutoff' },
-  { key: 'licenses', label: 'Licenses & Transfers', icon: 'bi-key' },
-  { key: 'whatsapp', label: 'WhatsApp Automation', icon: 'bi-whatsapp' },
-  { key: 'plans', label: 'Plans & Coupons', icon: 'bi-tags' },
-  { key: 'upi', label: 'UPI & Bank Settings', icon: 'bi-qr-code' },
-  { key: 'customers', label: 'Customers', icon: 'bi-people' },
-  { key: 'reports', label: 'Reports & Audit Log', icon: 'bi-bar-chart' },
+const NAV_ITEMS: Array<{ key: SectionKey; label: string; icon: string; path: string }> = [
+  { key: 'overview', label: 'Overview', icon: 'bi-speedometer2', path: '/overview' },
+  { key: 'orders', label: 'Orders & UTR Verify', icon: 'bi-receipt-cutoff', path: '/orders' },
+  { key: 'licenses', label: 'Licenses & Transfers', icon: 'bi-key', path: '/licenses' },
+  { key: 'whatsapp', label: 'WhatsApp Automation', icon: 'bi-whatsapp', path: '/whatsapp' },
+  { key: 'plans', label: 'Plans & Coupons', icon: 'bi-tags', path: '/plans' },
+  { key: 'upi', label: 'UPI & Bank Settings', icon: 'bi-qr-code', path: '/upi' },
+  { key: 'customers', label: 'Customers', icon: 'bi-people', path: '/customers' },
+  { key: 'reports', label: 'Reports & Audit Log', icon: 'bi-bar-chart', path: '/reports' },
 ];
+
+function pathToSection(pathname: string): SectionKey {
+  const normalized = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  return NAV_ITEMS.find((item) => item.path === normalized)?.key ?? 'overview';
+}
 
 interface MeResponse {
   user: { id: string; name: string; email: string };
@@ -36,9 +41,25 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => (localStorage.getItem('akai-admin-theme') === 'dark' ? 'dark' : 'light'));
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [section, setSection] = useState<SectionKey>('overview');
+  const [section, setSection] = useState<SectionKey>(() => pathToSection(window.location.pathname));
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'danger' } | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const navigateSection = useCallback((nextKey: SectionKey) => {
+    const nextPath = NAV_ITEMS.find((item) => item.key === nextKey)?.path ?? '/overview';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
+    setToast(null);
+    setSection(nextKey);
+    setMobileNavOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setSection(pathToSection(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -116,14 +137,19 @@ export default function App() {
         </div>
         <nav className="nav-list">
           {NAV_ITEMS.map((item) => (
-            <button
+            <a
               key={item.key}
-              className={`nav-item ${section === item.key ? 'active' : ''}`}
-              onClick={() => { setToast(null); setSection(item.key); setMobileNavOpen(false); }}
+              href={item.path}
+              className={`nav-item text-decoration-none ${section === item.key ? 'active' : ''}`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateSection(item.key);
+              }}
             >
               <i className={`bi ${item.icon}`} />
               <span>{item.label}</span>
-            </button>
+            </a>
           ))}
         </nav>
         <div className="mt-auto pt-3 border-top">

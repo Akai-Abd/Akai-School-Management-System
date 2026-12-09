@@ -562,5 +562,27 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
       headers: { Cookie: reg2Cookie },
     });
     assert.equal(sessionAfterDel.status, 401);
+
+    // Super Admin can delete individual audit log entries and clear audit logs
+    const reportsRes = await fetch(`${baseUrl}/api/v1/super-admin/reports`, { headers: { Cookie: saCookie } });
+    assert.equal(reportsRes.status, 200);
+    const reportsBody = (await reportsRes.json()) as { auditLogs: Array<{ id: string }> };
+    assert.ok(reportsBody.auditLogs.length >= 2);
+
+    const delOneLog = await fetch(`${baseUrl}/api/v1/super-admin/reports/audit-logs/${reportsBody.auditLogs[0]!.id}`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+    });
+    assert.equal(delOneLog.status, 200);
+
+    const clearLogs = await fetch(`${baseUrl}/api/v1/super-admin/reports/audit-logs`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+    });
+    assert.equal(clearLogs.status, 200);
+    assert.ok(((await clearLogs.json()) as { data: { deletedCount: number } }).data.deletedCount >= 1);
+
+    const reportsAfterClear = await (await fetch(`${baseUrl}/api/v1/super-admin/reports`, { headers: { Cookie: saCookie } })).json() as { auditLogs: Array<{ id: string }> };
+    assert.equal(reportsAfterClear.auditLogs.length, 0);
   });
 });

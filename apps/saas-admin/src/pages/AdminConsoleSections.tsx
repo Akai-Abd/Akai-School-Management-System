@@ -1157,11 +1157,35 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
   };
   const [data, setData] = useState<ReportData | null>(() => getCachedApi<ReportData>('/api/v1/super-admin/reports') ?? null);
 
-  useEffect(() => {
-    apiGet<typeof data>('/api/v1/super-admin/reports')
+  const load = useCallback(() => {
+    apiGet<ReportData>('/api/v1/super-admin/reports')
       .then(setData)
       .catch((e: Error) => onToast(e.message, 'danger'));
   }, [onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function deleteAuditEntry(id: string) {
+    if (!window.confirm('Delete this audit log entry permanently?')) return;
+    try {
+      await writeApi(`/api/v1/super-admin/reports/audit-logs/${id}`, undefined, 'DELETE');
+      onToast('Audit log entry deleted.');
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Delete failed.', 'danger');
+    }
+  }
+
+  async function clearAuditLogs() {
+    if (!window.confirm('Permanently delete ALL platform audit log entries?')) return;
+    try {
+      const res = await writeApi<{ data: { deletedCount: number } }>('/api/v1/super-admin/reports/audit-logs', undefined, 'DELETE');
+      onToast(`Cleared ${res.data.deletedCount} audit log entry(s).`);
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Clear failed.', 'danger');
+    }
+  }
 
   if (!data) return <div className="card-panel">Loading reports & audit trail…</div>;
 
@@ -1181,10 +1205,17 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
         </div>
       </div>
       <div className="card-panel">
-        <div className="panel-head"><h2>Immutable Platform Audit Log</h2></div>
+        <div className="panel-head">
+          <h2>Platform Audit Log</h2>
+          {data.auditLogs.length > 0 && (
+            <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void clearAuditLogs()}>
+              Clear Audit Log
+            </button>
+          )}
+        </div>
         <div className="table-responsive">
-          <table className="table table-sm">
-            <thead><tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th></tr></thead>
+          <table className="table table-sm align-middle">
+            <thead><tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th><th>Action</th></tr></thead>
             <tbody>
               {data.auditLogs.map((a) => (
                 <tr key={a.id}>
@@ -1193,8 +1224,14 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
                   <td>{a.actorRole}</td>
                   <td className="mono fw-semibold">{a.action}</td>
                   <td className="mono small">{a.entityType}:{a.entityId.slice(0, 8)}</td>
+                  <td>
+                    <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void deleteAuditEntry(a.id)}>
+                      Delete
+                    </button>
+                  </td>
                 </tr>
               ))}
+              {!data.auditLogs.length && <tr><td colSpan={6} className="text-center text-secondary py-3">No audit log entries.</td></tr>}
             </tbody>
           </table>
         </div>
