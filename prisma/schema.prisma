@@ -1,0 +1,305 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SchoolStatus {
+  active
+  suspended
+  deactivated
+}
+enum UserStatus {
+  active
+  invited
+  suspended
+  deactivated
+}
+enum RoleCode {
+  super_admin
+  platform_admin
+  school_admin
+  teacher
+  accountant
+  librarian
+  driver
+  parent
+  student
+}
+enum StudentStatus {
+  active
+  withdrawn
+  transferred
+  alumni
+}
+enum AttendanceStatus {
+  present
+  absent
+  late
+  half_day
+  on_leave
+  excused
+}
+enum PaymentMethod {
+  cash
+  cheque
+  demand_draft
+  bank_transfer
+  upi
+  card_pos
+}
+enum InvoiceStatus {
+  issued
+  partially_paid
+  paid
+  cancelled
+}
+
+model School {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String           @db.VarChar(160)
+  slug           String           @unique @db.VarChar(80)
+  status         SchoolStatus     @default(active)
+  timezone       String           @default("Asia/Kolkata") @db.VarChar(64)
+  currency       String           @default("INR") @db.Char(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(6)
+  memberships    SchoolMembership[]
+  classes        SchoolClass[]
+  sections       Section[]
+  students       Student[]
+  attendance     StudentAttendance[]
+  invoices       Invoice[]
+  payments       Payment[]
+  auditLogs      AuditLog[]
+  sequences      DocumentSequence[]
+  credits        StudentCredit[]
+  moduleRecords  SchoolModuleRecord[]
+}
+
+model User {
+  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String             @unique @db.VarChar(254)
+  name         String             @db.VarChar(160)
+  passwordHash String             @db.VarChar(255)
+  status       UserStatus         @default(active)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime           @updatedAt @db.Timestamptz(6)
+  memberships  SchoolMembership[]
+  auditLogs    AuditLog[]          @relation("AuditActor")
+  moduleRecords SchoolModuleRecord[]
+}
+
+model SchoolMembership {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  schoolId  String   @db.Uuid
+  role      RoleCode
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  @@unique([userId, schoolId, role])
+  @@index([schoolId, active])
+}
+
+model SchoolClass {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId   String      @db.Uuid
+  name       String      @db.VarChar(80)
+  sortOrder  Int         @default(0)
+  archivedAt DateTime?   @db.Timestamptz(6)
+  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  sections   Section[]
+  students   Student[]
+  @@unique([id, schoolId])
+  @@unique([schoolId, name])
+  @@index([schoolId, archivedAt, sortOrder])
+}
+
+model Section {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId   String      @db.Uuid
+  classId    String      @db.Uuid
+  name       String      @db.VarChar(40)
+  capacity   Int?
+  archivedAt DateTime?   @db.Timestamptz(6)
+  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  class      SchoolClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  students   Student[]
+  attendance StudentAttendance[]
+  @@unique([id, schoolId])
+  @@unique([schoolId, classId, name])
+  @@index([schoolId, classId])
+}
+
+model Student {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId        String        @db.Uuid
+  admissionNumber String        @db.VarChar(40)
+  firstName       String        @db.VarChar(80)
+  lastName        String        @default("") @db.VarChar(80)
+  dateOfBirth     DateTime?     @db.Date
+  gender          String        @default("unspecified") @db.VarChar(20)
+  status          StudentStatus @default(active)
+  classId         String        @db.Uuid
+  sectionId       String        @db.Uuid
+  createdAt       DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(6)
+  archivedAt      DateTime?     @db.Timestamptz(6)
+  school          School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  class           SchoolClass   @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  section         Section       @relation(fields: [sectionId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  attendance      StudentAttendance[]
+  invoices        Invoice[]
+  payments        Payment[]
+  credits         StudentCredit[]
+  @@unique([id, schoolId])
+  @@unique([schoolId, admissionNumber])
+  @@index([schoolId, status, lastName, firstName])
+  @@index([schoolId, sectionId, status])
+}
+
+model StudentAttendance {
+  id         String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId   String           @db.Uuid
+  studentId  String           @db.Uuid
+  sectionId  String           @db.Uuid
+  date       DateTime         @db.Date
+  status     AttendanceStatus
+  note       String?          @db.VarChar(240)
+  markedById String           @db.Uuid
+  createdAt  DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime         @updatedAt @db.Timestamptz(6)
+  school     School           @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  student    Student          @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  section    Section          @relation(fields: [sectionId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  @@unique([schoolId, studentId, date])
+  @@index([schoolId, sectionId, date])
+}
+
+model Invoice {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId    String        @db.Uuid
+  studentId   String        @db.Uuid
+  number      String        @db.VarChar(50)
+  description String        @db.VarChar(240)
+  amount      Decimal       @db.Decimal(14, 2)
+  dueDate     DateTime      @db.Date
+  status      InvoiceStatus @default(issued)
+  idempotencyKey String?    @db.VarChar(100)
+  createdAt   DateTime      @default(now()) @db.Timestamptz(6)
+  school      School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  student     Student       @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  allocations PaymentAllocation[]
+  @@unique([schoolId, number])
+  @@unique([schoolId, idempotencyKey])
+  @@unique([id, schoolId])
+  @@index([schoolId, status, dueDate])
+}
+
+model Payment {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId    String        @db.Uuid
+  studentId   String        @db.Uuid
+  receiptNo   String        @db.VarChar(50)
+  amount      Decimal       @db.Decimal(14, 2)
+  method      PaymentMethod
+  reference   String?       @db.VarChar(120)
+  receivedAt  DateTime      @default(now()) @db.Timestamptz(6)
+  idempotencyKey String     @db.VarChar(100)
+  createdById String        @db.Uuid
+  school      School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  student     Student       @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  allocations PaymentAllocation[]
+  @@unique([schoolId, receiptNo])
+  @@unique([schoolId, idempotencyKey])
+  @@unique([id, schoolId])
+  @@index([schoolId, receivedAt])
+}
+
+model PaymentAllocation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId  String   @db.Uuid
+  paymentId String   @db.Uuid
+  invoiceId String   @db.Uuid
+  amount    Decimal  @db.Decimal(14, 2)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  payment   Payment  @relation(fields: [paymentId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  invoice   Invoice  @relation(fields: [invoiceId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  @@unique([paymentId, invoiceId])
+  @@index([schoolId, invoiceId])
+}
+
+model DocumentSequence {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId  String   @db.Uuid
+  kind      String   @db.VarChar(40)
+  prefix    String   @db.VarChar(20)
+  nextValue BigInt   @default(0)
+  padding   Int      @default(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  @@unique([schoolId, kind])
+}
+
+model StudentCredit {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId  String   @db.Uuid
+  studentId String   @db.Uuid
+  paymentId String   @db.Uuid
+  amount    Decimal  @db.Decimal(14, 2)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  student   Student  @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  @@unique([paymentId])
+  @@index([schoolId, studentId])
+}
+
+model FinancialEvent {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId    String   @db.Uuid
+  eventType   String   @db.VarChar(80)
+  sourceType  String   @db.VarChar(80)
+  sourceId    String   @db.Uuid
+  amount      Decimal  @db.Decimal(14, 2)
+  currency    String   @default("INR") @db.Char(3)
+  payload     Json     @default("{}")
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  @@unique([sourceType, sourceId])
+  @@index([schoolId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId   String   @db.Uuid
+  actorId    String   @db.Uuid
+  action     String   @db.VarChar(120)
+  entityType String   @db.VarChar(80)
+  entityId   String   @db.Uuid
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  school     School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  actor      User     @relation("AuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([schoolId, createdAt])
+  @@index([schoolId, entityType, entityId])
+}
+
+model SchoolModuleRecord {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId    String   @db.Uuid
+  module      String   @db.VarChar(32)
+  title       String   @db.VarChar(160)
+  fields      Json     @default("{}")
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+  archivedAt  DateTime? @db.Timestamptz(6)
+  school      School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  @@index([schoolId, module, updatedAt])
+}

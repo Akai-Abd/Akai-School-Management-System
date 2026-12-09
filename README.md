@@ -1,0 +1,43 @@
+# Akai School Management System
+
+Akai is a greenfield school ERP based on the supplied Production PRD v3.0. The PRD is the product requirements source; the direct request is to build the system. This repository starts the approved modular monolith and implements an initial school workflow. It is **not yet a production release**: the PRD describes 19 modules and 12 launch gates that require much more implementation and independent evidence.
+
+## Implemented foundation
+
+- React 18 + Vite 7 + TypeScript web app with responsive school dashboard.
+- Express 4 API with request IDs, security headers, configured CORS, rate limits, Redis-backed sessions, CSRF and Origin checks, and health/readiness routes.
+- Prisma 6 / PostgreSQL schema for schools, memberships, classes, sections, students, daily attendance, invoices, offline payments, allocations, credits and audit/financial events.
+- Tenant-scoped transaction helper and PostgreSQL RLS policy generation for the initial tenant tables. The runtime role is deliberately a non-superuser without `BYPASSRLS`.
+- Initial standalone-school/admin bootstrap, password hashing with Argon2id, student directory and admission, class roster, attendance batch capture, offline invoice/payment endpoints, and school dashboard totals.
+- No payment gateway dependency or online payment flow.
+
+## Local development
+
+Requirements: Node.js 22+, npm, Docker Compose.
+
+1. Copy `.env.example` to `.env` and replace both secrets with independent random values of at least 32 characters.
+2. Start local services with `docker compose up -d`.
+3. Install packages with `npm install`.
+4. Generate the Prisma client and create the initial schema migration: `npm run db:generate`, then `npm run db:baseline`, then `npm run db:migrate`.
+5. Set `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a one-time `SETUP_ADMIN_PASSWORD` (at least 14 characters) in the shell, then run `npm run setup:school`. Remove the password from the shell environment afterward.
+6. Start the API and web app with `npm run dev`.
+
+The Compose database credentials are local development credentials only. Do not deploy the Compose file or sample secrets as production configuration. Production needs managed PostgreSQL 16 and Redis 7, a non-superuser application database role, TLS, managed secret storage, persistent private file storage, monitoring, backups and a separate worker process.
+
+`npm run check:no-gateway` scans application sources, schema and manifests for gateway packages and routes. There is no payment initiation, payment verification or payment webhook implementation. Fee payments are staff-entered records for money collected outside Akai.
+
+## Current API surface
+
+- `GET /api/v1/healthz`, `GET /api/v1/readyz`
+- `GET /api/v1/auth/csrf`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
+- `GET /api/v1/school/dashboard`
+- `GET|POST /api/v1/students`
+- `GET /api/v1/academics/classes`, `GET /api/v1/academics/sections/:sectionId/roster`
+- `POST /api/v1/attendance/bulk`
+- `GET|POST /api/v1/fees/invoices`, `POST /api/v1/fees/payments`
+
+The payment endpoint requires an `Idempotency-Key`, allocates against open invoices in due-date order, and records a surplus as student credit. It does not create a receipt PDF yet. Routes use a deliberately small initial permission model; this is not a replacement for the full PRD permission matrix or MFA enforcement.
+
+## Production status
+
+See [the production-readiness tracker](docs/production-readiness.md) for delivered scope, launch blockers and the evidence still required. No security, accessibility, performance, recovery or pilot acceptance gate is claimed closed by this initial build.

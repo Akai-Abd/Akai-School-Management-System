@@ -1,0 +1,23 @@
+{
+  "name": "akai-school-management-system",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["packages/contracts", "apps/api", "apps/web"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "npm run build:contracts && concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm --workspace @akai/api run dev",
+    "dev:web": "npm --workspace @akai/web run dev",
+    "build:contracts": "npm --workspace @akai/contracts run build",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run build:contracts && npm run typecheck --workspaces --if-present",
+    "db:generate": "prisma generate",
+    "db:baseline": "bash scripts/create-initial-migration.sh",
+    "db:migrate": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "setup:school": "npm --workspace @akai/api run setup",
+    "check:no-gateway": "node scripts/check-no-gateway.mjs",
+    "start": "npm --workspace @akai/api start"
+  },
+  "devDependencies": { "concurrently": "^9.1.2", "prisma": "6.19.0", "typescript": "5.9.3" }
+}
