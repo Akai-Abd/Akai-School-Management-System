@@ -4,6 +4,7 @@ import { currencyAmountSchema } from '@akai/contracts';
 import { parseTrustProxy } from '../src/lib/http.js';
 import { schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
+import { TAB_PATHS, pathToTab, tabToPath } from '../../web/src/lib/routes.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
@@ -82,4 +83,16 @@ test('initialSetupSchema normalizes slug/email and enforces 14-char password', (
     }).success,
     false,
   );
+});
+
+test('tab route helpers round-trip all tabs and normalize paths', () => {
+  for (const [tab, path] of Object.entries(TAB_PATHS)) {
+    assert.equal(tabToPath(tab), path);
+    assert.equal(pathToTab(path), tab);
+  }
+  assert.equal(pathToTab('/Students/'), 'Students');
+  assert.equal(pathToTab('/import-export/'), 'Import & export');
+  assert.equal(pathToTab('/overview'), 'Overview');
+  assert.equal(pathToTab('/unknown-path'), 'Overview');
+  assert.equal(tabToPath('Unknown'), '/');
 });

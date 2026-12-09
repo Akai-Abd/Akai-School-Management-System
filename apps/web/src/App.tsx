@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import './workspaces.css';
 import { apiGet, setCsrfToken, writeApi } from './lib/api';
+import { pathToTab, tabToPath } from './lib/routes';
 import { AcademicsPage } from './pages/AcademicsPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { FeesPage } from './pages/FeesPage';
@@ -73,7 +74,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
-  const [active, setActive] = useState('Overview');
+  const [active, setActive] = useState(() => pathToTab(window.location.pathname));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -85,6 +86,22 @@ export default function App() {
     document.documentElement.dataset.bsTheme = theme;
     localStorage.setItem('akai-theme', theme);
   }, [theme]);
+
+  const navigate = useCallback((tab: string) => {
+    const path = tabToPath(tab);
+    if (window.location.pathname !== path) window.history.pushState({}, '', path);
+    setActive(tab);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setActive(pathToTab(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title = me && active !== 'Overview' ? `${active} — Akai` : 'Akai — School management';
+  }, [me, active]);
 
   const toggleTheme = () => setTheme((current) => (current === 'light' ? 'dark' : 'light'));
 
@@ -127,7 +144,7 @@ export default function App() {
       const res = await writeApi<{ activeSchoolId: string; role: string; csrfToken: string }>('/api/v1/auth/switch-school', { schoolId });
       setCsrfToken(res.csrfToken);
       setMe((prev) => (prev ? { ...prev, activeSchoolId: res.activeSchoolId, role: res.role } : prev));
-      setActive('Overview');
+      navigate('Overview');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not switch school.');
     }
@@ -156,6 +173,8 @@ export default function App() {
       setDashboard(null);
       setCsrfToken(null);
       setMe(null);
+      window.history.replaceState({}, '', '/');
+      setActive('Overview');
     } catch (err) {
       setLogoutError(err instanceof Error ? err.message : 'Could not sign out. Please try again.');
     }
@@ -214,7 +233,7 @@ export default function App() {
         <div className="side-label">WORKSPACE</div>
         <nav className="module-nav" aria-label="Main navigation">
           {modules.map(([name, icon]) => (
-            <button key={name} onClick={() => setActive(name)} className={`nav-link ${active === name ? 'selected' : ''}`}>
+            <button key={name} onClick={() => navigate(name)} className={`nav-link ${active === name ? 'selected' : ''}`}>
               <i className={`bi ${icon}`} />
               <span>{name}</span>
             </button>
@@ -225,7 +244,7 @@ export default function App() {
             <div className="help-icon"><i className="bi bi-compass" /></div>
             <b>Need a hand?</b>
             <p>Get started with Akai School.</p>
-            <button type="button" onClick={() => setActive('Help')}>
+            <button type="button" onClick={() => navigate('Help')}>
               Open help centre <i className="bi bi-arrow-up-right" />
             </button>
           </div>
@@ -315,7 +334,7 @@ export default function App() {
                       <h2>Recently added students</h2>
                       <p>Your latest student records</p>
                     </div>
-                    <button onClick={() => setActive('Students')} className="text-button">
+                    <button onClick={() => navigate('Students')} className="text-button">
                       View all <i className="bi bi-arrow-right ms-1" />
                     </button>
                   </div>
@@ -357,7 +376,7 @@ export default function App() {
                   </div>
                   <div className="table-footer">
                     Showing {students.length} recent records
-                    <button onClick={() => setActive('Students')}>
+                    <button onClick={() => navigate('Students')}>
                       Manage students <i className="bi bi-arrow-right ms-1" />
                     </button>
                   </div>
@@ -376,7 +395,7 @@ export default function App() {
                     </div>
                     <b>Attendance is ready</b>
                     <p>Class attendance summaries will appear here once teachers mark today’s register.</p>
-                    <button onClick={() => setActive('Attendance')} className="btn btn-outline-primary">
+                    <button onClick={() => navigate('Attendance')} className="btn btn-outline-primary">
                       Open attendance <i className="bi bi-arrow-right ms-1" />
                     </button>
                   </div>
@@ -406,10 +425,10 @@ export default function App() {
                     </div>
                   </div>
                   <div className="quick-actions">
-                    <Quick icon="bi-person-plus" label="Add student" onClick={() => setActive('Students')} />
-                    <Quick icon="bi-calendar2-plus" label="Take attendance" onClick={() => setActive('Attendance')} />
-                    <Quick icon="bi-receipt" label="Record fee" onClick={() => setActive('Fees')} />
-                    <Quick icon="bi-megaphone" label="Draft notice" onClick={() => setActive('Messages')} />
+                    <Quick icon="bi-person-plus" label="Add student" onClick={() => navigate('Students')} />
+                    <Quick icon="bi-calendar2-plus" label="Take attendance" onClick={() => navigate('Attendance')} />
+                    <Quick icon="bi-receipt" label="Record fee" onClick={() => navigate('Fees')} />
+                    <Quick icon="bi-megaphone" label="Draft notice" onClick={() => navigate('Messages')} />
                   </div>
                 </section>
               </div>
@@ -445,7 +464,7 @@ export default function App() {
                   }
                 />
               ) : active === 'Help' ? (
-                <HelpPage onNavigate={setActive} />
+                <HelpPage onNavigate={navigate} />
               ) : (
                 <ModuleWorkspace moduleKey={workspaceKey(active)} />
               )}
