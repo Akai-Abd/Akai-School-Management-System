@@ -53,7 +53,7 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
 
     const classB = await forTenant(schoolBId, (tx) =>
       tx.schoolClass.create({
-        data: { schoolId: schoolBId, name: 'Class B1', sections: { create: [{ schoolId: schoolBId, name: 'A' }] } },
+        data: { schoolId: schoolBId, name: 'Class B1', sections: { create: [{ name: 'A' }] } },
         include: { sections: true },
       }),
     );

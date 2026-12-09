@@ -15,7 +15,7 @@ academicsRouter.post('/classes', requireRole('school_admin'), async (req, res, n
     const schoolId = req.session.activeSchoolId!;
     const data = await forTenant(schoolId, async (tx) => {
       const sortOrder = await tx.schoolClass.count({ where: { schoolId, archivedAt: null } });
-      const schoolClass = await tx.schoolClass.create({ data: { schoolId, name: input.data.name, sortOrder, sections: { create: input.data.sections.map((name) => ({ schoolId, name })) } }, include: { sections: true } });
+      const schoolClass = await tx.schoolClass.create({ data: { schoolId, name: input.data.name, sortOrder, sections: { create: input.data.sections.map((name) => ({ name })) } }, include: { sections: true } });
       await tx.auditLog.create({ data: { schoolId, actorId: req.session.userId!, action: 'academics.class_created', entityType: 'school_class', entityId: schoolClass.id, metadata: { name: schoolClass.name, sections: input.data.sections } } });
       return schoolClass;
     });
