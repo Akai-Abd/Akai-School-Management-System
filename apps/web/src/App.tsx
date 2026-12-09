@@ -479,7 +479,13 @@ export default function App() {
                   foot={dashboard?.feesToday == null ? 'Visible to admin & accounts' : 'Recorded offline today'}
                   tone="peach"
                 />
-                <StatCard icon="bi-clipboard2-check" label="Pending approvals" value="—" foot="Approval tracking not configured" tone="blue" />
+                <StatCard
+                  icon="bi-receipt"
+                  label="Pending invoices"
+                  value={!dashboard ? '…' : dashboard.pendingInvoices == null ? '—' : dashboard.pendingInvoices.toLocaleString('en-IN')}
+                  foot={dashboard?.pendingInvoices == null ? 'Visible to admin & accounts' : dashboard.pendingInvoices === 0 ? 'All issued invoices paid' : 'Awaiting fee collection'}
+                  tone="blue"
+                />
               </div>
               <div className="content-grid">
                 <section className="panel roster-panel">

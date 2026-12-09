@@ -52,6 +52,7 @@ export type Dashboard = {
   attendance: { present: number; totalMarked: number; percentage: number | null };
   feesToday: string | null;
   classes: number;
+  pendingInvoices?: number | null;
   upcomingEvents?: UpcomingEvent[];
 };
 

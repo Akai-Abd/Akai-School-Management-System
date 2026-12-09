@@ -70,7 +70,7 @@ schoolRouter.get('/dashboard', requireRole('school_admin', 'teacher', 'accountan
       const timezone = school?.timezone || 'Asia/Kolkata';
       const localDate = schoolLocalDate(timezone);
       const date = new Date(`${localDate}T00:00:00.000Z`);
-      const [students, present, totalMarked, fees, classes, eventRecords] = await Promise.all([
+      const [students, present, totalMarked, fees, classes, pendingInvoices, eventRecords] = await Promise.all([
         tx.student.count({ where: { schoolId, status: 'active', archivedAt: null } }),
         tx.studentAttendance.count({ where: { schoolId, date, status: { in: ['present', 'late', 'half_day'] } } }),
         tx.studentAttendance.count({ where: { schoolId, date } }),
@@ -78,6 +78,9 @@ schoolRouter.get('/dashboard', requireRole('school_admin', 'teacher', 'accountan
           ? tx.$queryRaw<Array<{ total: string }>>`SELECT COALESCE(SUM(amount), 0)::text AS total FROM "Payment" WHERE "schoolId" = ${schoolId}::uuid AND ("receivedAt" AT TIME ZONE ${timezone})::date = ${localDate}::date`
           : Promise.resolve<Array<{ total: string }>>([]),
         tx.schoolClass.count({ where: { schoolId, archivedAt: null } }),
+        canSeeFinance
+          ? tx.invoice.count({ where: { schoolId, status: { in: ['issued', 'partially_paid'] } } })
+          : Promise.resolve<number | null>(null),
         tx.schoolModuleRecord.findMany({
           where: { schoolId, module: { in: ['examinations', 'messages', 'homework'] }, archivedAt: null },
           select: { id: true, module: true, title: true, fields: true },
@@ -90,6 +93,7 @@ schoolRouter.get('/dashboard', requireRole('school_admin', 'teacher', 'accountan
         attendance: { present, totalMarked, percentage: totalMarked ? Math.round((present / totalMarked) * 100) : null },
         feesToday: canSeeFinance ? (fees[0]?.total ?? '0.00') : null,
         classes,
+        pendingInvoices,
         upcomingEvents: extractUpcomingEvents(eventRecords, localDate),
       };
     });
