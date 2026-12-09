@@ -79,7 +79,7 @@ feesRouter.post('/invoices', requireRole('school_admin', 'accountant'), async (r
     const amountDecimal = centsToDecimal(toCents(parsed.data.amount));
 
     const result = await forTenant(schoolId, async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:invoice:${idempotencyKey}`}, 0))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:invoice:${idempotencyKey}`}, 0))`;
       const existing = await tx.invoice.findFirst({ where: { schoolId, idempotencyKey } });
       if (existing) {
         const sameRequest = existing.studentId === parsed.data.studentId && existing.description === parsed.data.description && existing.amount.equals(amountDecimal) && existing.dueDate.toISOString().slice(0, 10) === parsed.data.dueDate;
@@ -109,7 +109,7 @@ feesRouter.post('/payments', requireRole('school_admin', 'accountant'), async (r
     const amountDecimal = centsToDecimal(amountCents);
 
     const result = await forTenant(schoolId, async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:payment:${idempotencyKey}`}, 0))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:payment:${idempotencyKey}`}, 0))`;
       const existing = await tx.payment.findFirst({ where: { schoolId, idempotencyKey }, include: { allocations: true } });
       if (existing) {
         const sameReceivedAt = !parsed.data.receivedAt || existing.receivedAt.getTime() === new Date(parsed.data.receivedAt).getTime();
