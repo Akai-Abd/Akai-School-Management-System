@@ -280,7 +280,7 @@ export default function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb">
-            <span>School</span>
+            <button type="button" className="breadcrumb-link" onClick={() => navigate('Overview')}>School</button>
             <i className="bi bi-chevron-right" />
             <b>{active}</b>
           </div>
