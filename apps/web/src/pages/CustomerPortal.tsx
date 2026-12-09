@@ -45,6 +45,7 @@ export function CustomerPortal({
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [submittingInstallId, setSubmittingInstallId] = useState(false);
 
   const load = useCallback(() => {
     Promise.all([
@@ -63,8 +64,20 @@ export function CustomerPortal({
 
   useEffect(() => { load(); }, [load]);
 
+  const activeSubStatus = data?.subscriptions[0]?.status;
   const activeSubInstallId = data?.subscriptions[0]?.pendingInstallId ?? '';
   const paymentInfo = data?.paymentInfo;
+
+  useEffect(() => {
+    if (activeSubStatus !== 'pending_payment' && activeSubStatus !== 'awaiting_installation_id') return;
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(load, 10_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(timer);
+    };
+  }, [activeSubStatus, load]);
 
   useEffect(() => {
     if (!payOrder) {
@@ -88,6 +101,8 @@ export function CustomerPortal({
 
   async function submitInstallId(subId: string, e: React.FormEvent) {
     e.preventDefault();
+    if (submittingInstallId) return;
+    setSubmittingInstallId(true);
     try {
       const normalized = installIdInput.trim().toUpperCase();
       saveStoredInstallationId(normalized);
@@ -102,6 +117,9 @@ export function CustomerPortal({
     } catch (err) {
       setTone('danger');
       setMessage(err instanceof Error ? err.message : 'Could not submit Installation ID.');
+      load();
+    } finally {
+      setSubmittingInstallId(false);
     }
   }
 
@@ -258,11 +276,20 @@ export function CustomerPortal({
                   )}
                 </div>
                 {(activeSub.status === 'awaiting_installation_id' || activeSub.status === 'pending_payment') && (
-                  <form className="d-flex gap-2 flex-wrap" onSubmit={(e) => void submitInstallId(activeSub.id, e)}>
-                    <input className="form-control form-control-sm mono flex-grow-1" style={{ minWidth: 180 }} placeholder="AKAI-INST-XXXX-XXXX-XXXX" value={installIdInput} onChange={(e) => setInstallIdInput(e.target.value.toUpperCase())} required />
-                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setInstallIdInput(generateInstallationId())}>Generate ID</button>
-                    <button className="btn btn-sm btn-primary">Submit ID</button>
-                  </form>
+                  <>
+                    {activeSub.pendingInstallId && activeSub.status === 'pending_payment' && (
+                      <div className="small text-success mb-2">
+                        Installation ID <span className="mono fw-semibold">{activeSub.pendingInstallId}</span> is saved — your key will issue automatically once payment is confirmed.
+                      </div>
+                    )}
+                    <form className="d-flex gap-2 flex-wrap" onSubmit={(e) => void submitInstallId(activeSub.id, e)}>
+                      <input className="form-control form-control-sm mono flex-grow-1" style={{ minWidth: 180 }} placeholder="AKAI-INST-XXXX-XXXX-XXXX" value={installIdInput} onChange={(e) => setInstallIdInput(e.target.value.toUpperCase())} required />
+                      <button type="button" className="btn btn-sm btn-outline-secondary" disabled={submittingInstallId} onClick={() => setInstallIdInput(generateInstallationId())}>Generate ID</button>
+                      <button className="btn btn-sm btn-primary" disabled={submittingInstallId}>
+                        {submittingInstallId ? 'Submitting…' : activeSub.pendingInstallId ? 'Update ID' : 'Submit ID'}
+                      </button>
+                    </form>
+                  </>
                 )}
               </>
             ) : (
