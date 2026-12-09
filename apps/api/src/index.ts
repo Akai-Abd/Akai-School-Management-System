@@ -8,6 +8,7 @@ import rateLimit from 'express-rate-limit';
 import pino from 'pino';
 import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { env, corsOrigins } from './env.js';
 import { prisma } from './db.js';
 import { createHealthRouter } from './routes/health.js';
@@ -48,7 +49,6 @@ app.use((req, res, next) => {
   if (!origin || !corsOrigins.has(origin) || !token || !req.session.csrfToken || token !== req.session.csrfToken) return res.status(403).json({ code: 'CSRF_REJECTED', message: 'The request could not be verified.', requestId: res.locals.requestId });
   return next();
 });
-app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/api/v1', createHealthRouter(() => redis.status === 'ready'));
 app.use('/api/v1/auth', sessionRouter);
@@ -59,6 +59,9 @@ app.use('/api/v1/fees', feesRouter);
 app.use('/api/v1/academics', academicsRouter);
 app.use('/api/v1/workspaces', workspacesRouter);
 app.use('/api/v1', (_req, res) => res.status(404).json({ code: 'NOT_FOUND', message: 'Route not found.', requestId: res.locals.requestId }));
+const webDist = resolve(process.cwd(), 'apps/web/dist');
+app.use(express.static(webDist, { index: false, maxAge: env.NODE_ENV === 'production' ? '1h' : 0 }));
+app.get('*', (_req, res, next) => res.sendFile(resolve(webDist, 'index.html'), (error) => { if (error) next(error); }));
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   const error = err instanceof Error ? err : new Error('Unexpected error');
   const status = Number((err as { status?: number })?.status) || 500;

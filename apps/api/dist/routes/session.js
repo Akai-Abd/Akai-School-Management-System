@@ -1,18 +1,81 @@
 import { Router } from 'express';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
+import rateLimit from 'express-rate-limit';
 import { prisma } from '../db.js';
 import { requireAuth } from '../authz.js';
+import { env } from '../env.js';
+import { sendPasswordResetEmail } from '../lib/password-reset-mail.js';
 export const sessionRouter = Router();
 const loginSchema = z.object({ email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()), password: z.string().min(1).max(256), schoolId: z.string().uuid().optional() });
+const resetRequestSchema = z.object({ email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()) });
+const resetCompleteSchema = z.object({ token: z.string().length(43), password: z.string().min(14).max(128) });
+const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
+const passwordResetLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { code: 'RATE_LIMITED', message: 'Please wait before trying again.' } });
+const resetRequestAccepted = { message: 'If an active account uses that email, a password reset link will be sent.' };
+const hashResetToken = (token) => createHash('sha256').update(token).digest('hex');
 sessionRouter.get('/csrf', (req, res) => {
     const token = randomBytes(32).toString('base64url');
     req.session.csrfToken = token;
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ csrfToken: token });
 });
-sessionRouter.post('/login', async (req, res, next) => {
+sessionRouter.post('/password-reset/request', passwordResetLimiter, async (req, res, next) => {
+    try {
+        const input = resetRequestSchema.safeParse(req.body);
+        if (!input.success)
+            return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Enter a valid email address.', requestId: res.locals.requestId });
+        const user = await prisma.user.findUnique({ where: { email: input.data.email }, select: { id: true, email: true, status: true } });
+        if (user?.status === 'active') {
+            const token = randomBytes(32).toString('base64url');
+            const tokenHash = hashResetToken(token);
+            await prisma.$transaction([
+                prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
+                prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash, expiresAt: new Date(Date.now() + 30 * 60_000) } }),
+            ]);
+            const resetUrl = new URL('/', env.PUBLIC_APP_URL);
+            resetUrl.hash = new URLSearchParams({ resetToken: token }).toString();
+            void sendPasswordResetEmail(user.email, resetUrl.toString()).catch(async () => {
+                await prisma.passwordResetToken.deleteMany({ where: { tokenHash } }).catch(() => undefined);
+                console.error('Password reset email delivery failed.', { requestId: res.locals.requestId });
+            });
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(202).json(resetRequestAccepted);
+    }
+    catch (e) {
+        return next(e);
+    }
+});
+sessionRouter.post('/password-reset/complete', passwordResetLimiter, async (req, res, next) => {
+    try {
+        const input = resetCompleteSchema.safeParse(req.body);
+        if (!input.success)
+            return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Use a valid reset link and a password with at least 14 characters.', requestId: res.locals.requestId });
+        const tokenHash = hashResetToken(input.data.token);
+        const candidate = await prisma.passwordResetToken.findUnique({ where: { tokenHash }, select: { id: true, userId: true, expiresAt: true, usedAt: true } });
+        if (!candidate || candidate.usedAt || candidate.expiresAt <= new Date())
+            return res.status(400).json({ code: 'RESET_LINK_INVALID', message: 'This reset link is invalid or has expired. Request a new one.', requestId: res.locals.requestId });
+        const passwordHash = await argon2.hash(input.data.password, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
+        const changed = await prisma.$transaction(async (tx) => {
+            const consumed = await tx.passwordResetToken.updateMany({ where: { id: candidate.id, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } });
+            if (consumed.count !== 1)
+                return false;
+            await tx.user.update({ where: { id: candidate.userId }, data: { passwordHash, authVersion: { increment: 1 } } });
+            await tx.passwordResetToken.updateMany({ where: { userId: candidate.userId, id: { not: candidate.id }, usedAt: null }, data: { usedAt: new Date() } });
+            return true;
+        });
+        if (!changed)
+            return res.status(400).json({ code: 'RESET_LINK_INVALID', message: 'This reset link is invalid or has expired. Request a new one.', requestId: res.locals.requestId });
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({ message: 'Your password has been reset. You can sign in now.' });
+    }
+    catch (e) {
+        return next(e);
+    }
+});
+sessionRouter.post('/login', loginLimiter, async (req, res, next) => {
     try {
         const input = loginSchema.safeParse(req.body);
         if (!input.success)
@@ -29,6 +92,7 @@ sessionRouter.post('/login', async (req, res, next) => {
             return res.status(403).json({ code: 'MEMBERSHIP_REQUIRED', message: 'You do not belong to that school.', requestId: res.locals.requestId });
         await new Promise((resolve, reject) => req.session.regenerate((err) => err ? reject(err) : resolve()));
         req.session.userId = user.id;
+        req.session.authVersion = user.authVersion;
         req.session.authenticatedAt = Date.now();
         req.session.lastSeenAt = Date.now();
         if (selected) {

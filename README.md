@@ -22,6 +22,14 @@ Requirements: Node.js 22+, npm, Docker Compose.
 5. Set `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a one-time `SETUP_ADMIN_PASSWORD` (at least 14 characters) in the shell, then run `npm run setup:school`. Remove the password from the shell environment afterward.
 6. Start the API and web app with `npm run dev`.
 
+## Render preview
+
+`render.yaml` defines a free Render Blueprint preview that builds the React app and serves it from the API service. In Render, create a Blueprint from this repository and provide `SMTP_HOST`, `SMTP_FROM`, and the SMTP credentials requested by the setup form. Render supplies the database, Redis-compatible Key Value, and long random session/CSRF secrets.
+
+This free configuration is for a temporary preview only. Render may restart free services, erase Key Value data, and expire free PostgreSQL databases; it has no backup guarantee. Do not put real student or school records in it. The application itself also remains a development foundation, not a production release; see [the production-readiness tracker](docs/production-readiness.md).
+
+After the first deploy, open the service Shell and run `npm run setup:school` with `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a unique `SETUP_ADMIN_PASSWORD` of at least 14 characters set for that command. Clear the password immediately afterward. Do not add bootstrap credentials to the Blueprint or commit them.
+
 The Compose database credentials are local development credentials only. Do not deploy the Compose file or sample secrets as production configuration. Production needs managed PostgreSQL 16 and Redis 7, a non-superuser application database role, TLS, managed secret storage, persistent private file storage, monitoring, backups and a separate worker process.
 
 `npm run check:no-gateway` scans application sources, schema and manifests for gateway packages and routes. There is no payment initiation, payment verification or payment webhook implementation. Fee payments are staff-entered records for money collected outside Akai.
@@ -30,6 +38,7 @@ The Compose database credentials are local development credentials only. Do not 
 
 - `GET /api/v1/healthz`, `GET /api/v1/readyz`
 - `GET /api/v1/auth/csrf`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
+- `POST /api/v1/auth/password-reset/request`, `POST /api/v1/auth/password-reset/complete`
 - `GET /api/v1/school/dashboard`
 - `GET|POST /api/v1/students`
 - `GET /api/v1/academics/classes`, `GET /api/v1/academics/sections/:sectionId/roster`
@@ -37,6 +46,12 @@ The Compose database credentials are local development credentials only. Do not 
 - `GET|POST /api/v1/fees/invoices`, `POST /api/v1/fees/payments`
 
 The payment endpoint requires an `Idempotency-Key`, allocates against open invoices in due-date order, and records a surplus as student credit. It does not create a receipt PDF yet. Routes use a deliberately small initial permission model; this is not a replacement for the full PRD permission matrix or MFA enforcement.
+
+## Password recovery
+
+The sign-in page includes a password reset request and completion flow. Reset requests return the same response whether or not an active account uses the supplied address. Links contain a random, single-use token that expires after 30 minutes; only a SHA-256 hash is stored. Completing a reset invalidates other reset links and existing login sessions. Requests are rate limited.
+
+Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM`, and optionally `SMTP_USER` / `SMTP_PASS` in staging and production. The transport requires TLS. In development only, if SMTP is not configured, the one-time link is printed to the API process console; never enable that fallback outside development. Apply migrations and regenerate Prisma Client after pulling schema changes.
 
 ## Production status
 

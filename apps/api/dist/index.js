@@ -52,7 +52,6 @@ app.use((req, res, next) => {
         return res.status(403).json({ code: 'CSRF_REJECTED', message: 'The request could not be verified.', requestId: res.locals.requestId });
     return next();
 });
-app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/api/v1', createHealthRouter(() => redis.status === 'ready'));
 app.use('/api/v1/auth', sessionRouter);
