@@ -11,3 +11,7 @@ export function formatCurrency(amount: number | string, currency = 'INR'): strin
     return `${code} ${value.toFixed(2)}`;
   }
 }
+
+export function formatPaise(paise: number, currency = 'INR'): string {
+  return formatCurrency((paise || 0) / 100, currency);
+}

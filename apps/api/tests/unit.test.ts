@@ -23,7 +23,7 @@ import { extractUpcomingEvents, schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
 import { TAB_PATHS, pathToPublicPage, pathToTab, publicPageToPath, tabToPath } from '../../web/src/lib/routes.js';
 import { DEMO_STUDENTS, DEMO_WORKSPACES } from '../../web/src/lib/demo-data.js';
-import { formatCurrency } from '../../web/src/lib/format.js';
+import { formatCurrency, formatPaise } from '../../web/src/lib/format.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
@@ -169,6 +169,7 @@ test('formatCurrency formats INR, USD, and falls back for invalid codes', () => 
   assert.match(formatCurrency(12000, 'INR'), /12,000/);
   assert.match(formatCurrency(12.5, 'USD'), /\$12\.50/);
   assert.equal(formatCurrency(99, 'INVALID'), 'INVALID 99.00');
+  assert.match(formatPaise(99900, 'INR'), /999/);
 });
 
 test('ECDSA P-256 license signing, tamper detection, deactivation proof, and transfer policies', () => {

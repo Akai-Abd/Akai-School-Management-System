@@ -395,6 +395,62 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     assert.equal(actRes.status, 200);
     assert.equal(((await actRes.json()) as { active: boolean }).active, true);
 
+    // Deactivation + customer transfer request + Super Admin approval deactivates old activation and issues replacement key
+    const deactRes = await fetch(`${baseUrl}/api/v1/licenses/deactivate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ licenseKey: ovBody.licenses[0]!.licenseKey }),
+    });
+    assert.equal(deactRes.status, 200);
+    const { deactivationCode } = (await deactRes.json()) as { deactivationCode: string };
+
+    const newInstallId = 'AKAI-INST-4444-5555-6666';
+    const trReqRes = await fetch(`${baseUrl}/api/v1/customer/licenses/transfer-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: custCookie, 'X-CSRF-Token': regBody.csrfToken },
+      body: JSON.stringify({ deactivationCode, newInstallationId: newInstallId, policy: 'keep_expiry', reason: 'Server migration' }),
+    });
+    assert.equal(trReqRes.status, 201);
+    const transferId = ((await trReqRes.json()) as { data: { id: string } }).data.id;
+
+    const trAppRes = await fetch(`${baseUrl}/api/v1/super-admin/licenses/transfers/${transferId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({}),
+    });
+    assert.equal(trAppRes.status, 200);
+    const trAppBody = (await trAppRes.json()) as { newLicense: { installationId: string } };
+    assert.equal(trAppBody.newLicense.installationId, newInstallId);
+
+    // Renewal order + payment confirmation automatically issues a renewed license
+    const custOv2 = await (await fetch(`${baseUrl}/api/v1/customer/overview`, { headers: { Cookie: custCookie } })).json() as {
+      subscriptions: Array<{ id: string }>;
+    };
+    const subId = custOv2.subscriptions[0]!.id;
+    const renewOrdRes = await fetch(`${baseUrl}/api/v1/customer/subscriptions/${subId}/renew`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Cookie: custCookie,
+        'X-CSRF-Token': regBody.csrfToken,
+        'Idempotency-Key': `renew-${runId}`,
+      },
+      body: JSON.stringify({ orderType: 'renewal' }),
+    });
+    assert.equal(renewOrdRes.status, 201);
+    const renewOrderId = ((await renewOrdRes.json()) as { data: { id: string } }).data.id;
+
+    const renewConfirmRes = await fetch(`${baseUrl}/api/v1/super-admin/orders/${renewOrderId}/confirm-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ utrOrReference: `RENEWUTR${runId}`, method: 'upi', reason: 'Renewal verified' }),
+    });
+    assert.equal(renewConfirmRes.status, 200);
+    const renewConfirmBody = (await renewConfirmRes.json()) as { issuedLicense: { issueType: string; installationId: string } | null };
+    assert.equal(renewConfirmBody.issuedLicense?.issueType, 'renewal');
+    assert.equal(renewConfirmBody.issuedLicense?.installationId, newInstallId);
+
     // Cron endpoint rejects unauthenticated calls (or returns 503 if CRON_SECRET is unset) and succeeds with valid Bearer token
     const cronDenied = await fetch(`${baseUrl}/api/v1/internal/cron/run`, { method: 'POST' });
     assert.equal(cronDenied.status, env.CRON_SECRET ? 401 : 503);

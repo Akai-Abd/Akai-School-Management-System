@@ -10,6 +10,9 @@
 | Supersedes | All earlier PRD versions (v1.0 to v2.0) |
 | Owners | Product (scope), Engineering lead (architecture), Operations (deployment, billing desk), Legal (privacy) |
 
+> [!NOTE]
+> **Repository State Sync (2026-12-09):** This PRD defines the full 19-module (`M01–M19`) and 12-gate (`G1–G12`) production target. For the exact current implementation status, cleaned architecture, verified test/build results, and remaining gaps against this PRD, see [`PROJECT_STATUS.md`](PROJECT_STATUS.md) and [`docs/production-readiness.md`](docs/production-readiness.md).
+
 ## Summary
 
 Akai is a school ERP for Indian K-12 schools. Schools can use it on a shared cloud platform (SaaS) or as a standalone installation on their own server. It covers 19 modules, from admissions and attendance through exams, offline fees, accounting, payroll, library, transport, hostel, messaging, the public website and data portability.

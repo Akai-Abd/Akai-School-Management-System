@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, writeApi } from '../lib/api';
+import { formatPaise } from '../lib/format';
 import type { PublicPlan } from '../types';
-
-function formatRs(paise: number) {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format((paise || 0) / 100);
-}
 
 interface CustomerOverview {
   customer: { id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; billingAddress: string | null; user: { name: string; email: string } };
@@ -249,7 +246,7 @@ export function CustomerPortal({
                   <tr key={o.id}>
                     <td className="mono fw-bold">{o.orderNumber}<div className="small text-secondary fw-normal">{o.createdAt.slice(0, 10)}</div></td>
                     <td>{o.plan.name} <small className="text-secondary">({o.orderType})</small></td>
-                    <td className="fw-bold">{formatRs(o.totalPaise)}</td>
+                    <td className="fw-bold">{formatPaise(o.totalPaise)}</td>
                     <td><span className={`badge ${o.status === 'paid' ? 'text-bg-success' : 'text-bg-warning'}`}>{o.status.replace(/_/g, ' ')}</span></td>
                     <td className="mono small">{o.payments[0] ? `${o.payments[0].utrOrReference} (${o.payments[0].status})` : 'Not submitted'}</td>
                     <td>
@@ -286,10 +283,10 @@ export function CustomerPortal({
             </div>
             <table className="table table-sm">
               <tbody>
-                <tr><td>{invoiceView.plan.name} (Subtotal)</td><td className="text-end">{formatRs(invoiceView.invoice.subtotalPaise)}</td></tr>
-                <tr><td>Discount</td><td className="text-end">-{formatRs(invoiceView.invoice.discountPaise)}</td></tr>
-                <tr><td>GST</td><td className="text-end">{formatRs(invoiceView.invoice.gstPaise)}</td></tr>
-                <tr className="fw-bold"><td>Total Paid</td><td className="text-end">{formatRs(invoiceView.invoice.totalPaise)}</td></tr>
+                <tr><td>{invoiceView.plan.name} (Subtotal)</td><td className="text-end">{formatPaise(invoiceView.invoice.subtotalPaise)}</td></tr>
+                <tr><td>Discount</td><td className="text-end">-{formatPaise(invoiceView.invoice.discountPaise)}</td></tr>
+                <tr><td>GST</td><td className="text-end">{formatPaise(invoiceView.invoice.gstPaise)}</td></tr>
+                <tr className="fw-bold"><td>Total Paid</td><td className="text-end">{formatPaise(invoiceView.invoice.totalPaise)}</td></tr>
               </tbody>
             </table>
           </section>
@@ -300,7 +297,7 @@ export function CustomerPortal({
         <div className="modal-backdrop-custom no-print">
           <form className="form-dialog" onSubmit={(e) => void submitUtr(e)}>
             <div className="panel-heading">
-              <div><h2>Pay Order {payOrder.orderNumber}</h2><p>Pay {formatRs(payOrder.totalPaise)} to our official UPI ID below, then enter your UTR.</p></div>
+              <div><h2>Pay Order {payOrder.orderNumber}</h2><p>Pay {formatPaise(payOrder.totalPaise)} to our official UPI ID below, then enter your UTR.</p></div>
               <button type="button" className="close-button" onClick={() => setPayOrder(null)}><i className="bi bi-x-lg" /></button>
             </div>
             <div className="upi-box mb-3">
@@ -315,7 +312,7 @@ export function CustomerPortal({
               <div className="d-flex gap-2 mt-2 flex-wrap">
                 {payOrder.upiUri && <a href={payOrder.upiUri} className="btn btn-sm btn-primary">Open UPI App</a>}
                 <a
-                  href={`https://wa.me/${data.paymentInfo.whatsappSupportNumber.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hi Akai Billing, I paid ${formatRs(payOrder.totalPaise)} for Order ${payOrder.orderNumber}.`)}`}
+                  href={`https://wa.me/${data.paymentInfo.whatsappSupportNumber.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hi Akai Billing, I paid ${formatPaise(payOrder.totalPaise)} for Order ${payOrder.orderNumber}.`)}`}
                   target="_blank"
                   rel="noreferrer"
                   className="btn btn-sm btn-outline-success"
@@ -354,7 +351,7 @@ export function CustomerPortal({
             <div className="d-grid gap-2">
               {plans.map((p) => (
                 <div key={p.id} className="d-flex justify-content-between align-items-center border rounded p-3">
-                  <div><b>{p.name}</b><div className="small text-secondary">{p.durationDays} days · {formatRs(p.pricePaise)} + GST</div></div>
+                  <div><b>{p.name}</b><div className="small text-secondary">{p.durationDays} days · {formatPaise(p.pricePaise)} + GST</div></div>
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => void createOrderForPlan(p.id, activeSub ? (p.id === activeSub.plan.id ? 'renewal' : 'upgrade') : 'new')}>Select</button>
                 </div>
               ))}

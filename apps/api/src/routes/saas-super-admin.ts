@@ -19,6 +19,7 @@ import { prisma } from '../db.js';
 import { requireAuth, requirePlatformAdmin } from '../authz.js';
 import { recordPlatformAudit } from '../saas/audit.js';
 import { encryptSecret } from '../saas/crypto-secrets.js';
+import { computeTransferExpiry } from '../saas/license-crypto.js';
 import { executeLicenseTransferInTx, issueLicenseInTx } from '../saas/license-service.js';
 import { ensurePlatformDefaults } from '../saas/platform-seed.js';
 import { confirmSaaSOrderPayment } from '../saas/upi-billing.js';
@@ -520,12 +521,14 @@ saasSuperAdminRouter.post('/licenses/transfers/:transferId/approve', async (req,
 
       const policy = body.data.policy ?? transfer.policy;
       const now = new Date();
-      const expiryMs = policy === 'keep_expiry'
-        ? transfer.oldLicense.expiresAt.getTime()
-        : now.getTime() + Math.max(0, transfer.oldLicense.expiresAt.getTime() - transfer.createdAt.getTime());
-      if (expiryMs <= now.getTime()) throw Object.assign(new Error('Original license has expired.'), { status: 422, code: 'TRANSFER_EXPIRED' });
+      const expiryResult = computeTransferExpiry(transfer.oldLicense.expiresAt, policy, transfer.createdAt, now);
+      if (!expiryResult.ok) throw Object.assign(new Error(expiryResult.reason), { status: 422, code: 'TRANSFER_EXPIRED' });
 
       await tx.license.update({ where: { id: transfer.oldLicenseId }, data: { status: 'transferred' } });
+      await tx.licenseActivation.updateMany({
+        where: { licenseId: transfer.oldLicenseId, deactivatedAt: null },
+        data: { deactivatedAt: now, deactivationCodeHash: transfer.deactivationCodeHash },
+      });
       const newLicense = await issueLicenseInTx(tx, {
         customerId: transfer.customerId,
         subscriptionId: transfer.oldLicense.subscriptionId,
@@ -534,7 +537,7 @@ saasSuperAdminRouter.post('/licenses/transfers/:transferId/approve', async (req,
         issueType: 'transfer',
         issuedById: req.session.userId!,
         actorRole: req.session.platformRole ?? 'super_admin',
-        customExpiresAt: new Date(expiryMs),
+        customExpiresAt: expiryResult.newExpiresAt,
         reason: body.data.reason ?? `Approved transfer ${transfer.id}`,
         ipAddress: req.ip ?? null,
       });
@@ -542,6 +545,15 @@ saasSuperAdminRouter.post('/licenses/transfers/:transferId/approve', async (req,
       const updatedTransfer = await tx.licenseTransfer.update({
         where: { id: transfer.id },
         data: { status: 'completed', policy, newLicenseId: newLicense.id, approvedById: req.session.userId!, reason: body.data.reason ?? transfer.reason },
+      });
+      await recordPlatformAudit(tx, {
+        actorId: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        action: 'license.transfer_approved',
+        entityType: 'license_transfer',
+        entityId: transfer.id,
+        metadata: { oldLicenseId: transfer.oldLicenseId, newLicenseId: newLicense.id, newInstallationId: transfer.newInstallationId },
+        ipAddress: req.ip ?? null,
       });
       return { transfer: updatedTransfer, newLicense, customer: transfer.customer };
     });

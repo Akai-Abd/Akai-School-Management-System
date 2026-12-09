@@ -17,7 +17,7 @@ import { sendWhatsAppMessage } from '../saas/whatsapp-service.js';
 export const saasCustomerRouter = Router();
 saasCustomerRouter.use(requireAuth, requireCustomer);
 
-saasCustomerRouter.get('/overview', async (req, res, next) => {
+saasCustomerRouter.get('/overview', async (_req, res, next) => {
   try {
     const customerId = res.locals.customerId as string;
     const [customer, subscriptions, orders, licenses, transfers, billing] = await Promise.all([
@@ -246,7 +246,7 @@ saasCustomerRouter.post('/subscriptions/:subscriptionId/renew', async (req, res,
     if (!plan) return res.status(404).json({ code: 'PLAN_NOT_FOUND', message: 'Target plan unavailable.', requestId: res.locals.requestId });
 
     const totals = calculateOrderTotals(plan.pricePaise, plan.gstRateBps);
-    const activeLicense = await prisma.license.findFirst({ where: { subscriptionId: sub.id, status: 'active' }, orderBy: { issuedAt: 'desc' } });
+    const activeLicense = await prisma.license.findFirst({ where: { subscriptionId: sub.id, status: { in: ['active', 'expired'] } }, orderBy: { issuedAt: 'desc' } });
 
     const order = await prisma.$transaction(async (tx) => {
       if (activeLicense && !sub.pendingInstallId) {

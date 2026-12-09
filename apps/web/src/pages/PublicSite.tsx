@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react';
 import { calculateOrderTotals } from '@akai/contracts';
 import { getCsrfToken, setCsrfToken } from '../lib/api';
+import { formatPaise } from '../lib/format';
 import type { PublicPlan } from '../types';
 import type { PublicPage } from '../lib/routes';
-
-function formatRs(paise: number) {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format((paise || 0) / 100);
-}
 
 export function PublicSite({
   theme,
@@ -36,6 +33,7 @@ export function PublicSite({
   const [regWhatsapp, setRegWhatsapp] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regError, setRegError] = useState('');
+  const [accountCreated, setAccountCreated] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -77,22 +75,28 @@ export function PublicSite({
     setBusy(true);
     setRegError('');
     try {
-      const csrf = await getCsrfToken(true);
-      const regRes = await fetch('/api/v1/public/register', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({
-          name: regName,
-          companyOrSchoolName: regCompany,
-          email: regEmail,
-          whatsappNumber: regWhatsapp,
-          password: regPassword,
-        }),
-      });
-      const regData = (await regRes.json().catch(() => ({}))) as { csrfToken?: string; message?: string };
-      if (!regRes.ok) throw new Error(regData.message || 'Registration failed.');
-      if (regData.csrfToken) setCsrfToken(regData.csrfToken);
+      let activeCsrf = await getCsrfToken(true);
+      if (!accountCreated) {
+        const regRes = await fetch('/api/v1/public/register', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': activeCsrf },
+          body: JSON.stringify({
+            name: regName,
+            companyOrSchoolName: regCompany,
+            email: regEmail,
+            whatsappNumber: regWhatsapp,
+            password: regPassword,
+          }),
+        });
+        const regData = (await regRes.json().catch(() => ({}))) as { csrfToken?: string; message?: string };
+        if (!regRes.ok) throw new Error(regData.message || 'Registration failed.');
+        if (regData.csrfToken) {
+          activeCsrf = regData.csrfToken;
+          setCsrfToken(regData.csrfToken);
+        }
+        setAccountCreated(true);
+      }
 
       // If the user clicked a specific plan before registering, immediately create their order so they land in Customer Portal ready to pay via UPI!
       if (selectedPlan) {
@@ -101,7 +105,7 @@ export function PublicSite({
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'X-CSRF-Token': regData.csrfToken || (await getCsrfToken(true)),
+            'X-CSRF-Token': activeCsrf,
             'Idempotency-Key': crypto.randomUUID(),
           },
           body: JSON.stringify({
@@ -240,8 +244,8 @@ export function PublicSite({
                   <h3 className="h5 fw-bold mb-0">{plan.name}</h3>
                   <p className="small text-secondary mb-0">{plan.description}</p>
                   <div>
-                    <span className="price-num">{formatRs(totals.taxablePaise)}</span>
-                    <span className="small text-secondary"> + {plan.gstRateBps / 100}% GST ({formatRs(totals.totalPaise)} total)</span>
+                    <span className="price-num">{formatPaise(totals.taxablePaise)}</span>
+                    <span className="small text-secondary"> + {plan.gstRateBps / 100}% GST ({formatPaise(totals.totalPaise)} total)</span>
                   </div>
                   <ul className="small ps-3 mb-2 d-grid gap-1">
                     {(plan.features || []).map((feat) => <li key={feat}>{feat}</li>)}

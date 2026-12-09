@@ -8,3 +8,4 @@ uploads/
 *.log
 *.tsbuildinfo
 .DS_Store
+.wrangler/

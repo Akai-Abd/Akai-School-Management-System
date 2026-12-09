@@ -152,21 +152,31 @@ export async function confirmSaaSOrderPayment(params: {
         },
       });
       await tx.saaSOrder.update({ where: { id: order.id }, data: { subscriptionId: subscription.id } });
-    } else if (subscription.status === 'pending_payment') {
+    } else if (subscription.status === 'pending_payment' || !subscription.pendingInstallId) {
       subscription = await tx.saaSSubscription.update({
         where: { id: subscription.id },
         data: { status: 'awaiting_installation_id', planId: order.planId },
       });
     }
 
+    let targetInstallId = subscription.pendingInstallId;
+    if (!targetInstallId && order.orderType !== 'new') {
+      const priorLicense = await tx.license.findFirst({
+        where: { subscriptionId: subscription.id, status: { in: ['active', 'expired'] } },
+        orderBy: { issuedAt: 'desc' },
+        select: { installationId: true },
+      });
+      targetInstallId = priorLicense?.installationId ?? null;
+    }
+
     let issuedLicense = null;
-    if (params.autoIssueIfInstallationPresent && subscription.pendingInstallId) {
+    if (params.autoIssueIfInstallationPresent && targetInstallId) {
       issuedLicense = await issueLicenseInTx(tx, {
         customerId: order.customerId,
         subscriptionId: subscription.id,
-        installationId: subscription.pendingInstallId,
+        installationId: targetInstallId,
         planId: order.planId,
-        issueType: order.orderType === 'renewal' ? 'renewal' : 'initial',
+        issueType: order.orderType === 'new' ? 'initial' : 'renewal',
         issuedById: params.actorId,
         actorRole: params.actorRole,
         reason: `Auto-issued on payment confirmation (${utr})`,
