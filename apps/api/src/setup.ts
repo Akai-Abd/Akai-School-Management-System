@@ -11,7 +11,7 @@ const input = initialSetupSchema.safeParse({
 });
 
 if (!input.success) {
-  console.error('Set SETUP_SCHOOL_NAME, SETUP_SCHOOL_SLUG, SETUP_ADMIN_NAME, SETUP_ADMIN_EMAIL and a 14+ character SETUP_ADMIN_PASSWORD.');
+  console.error('Set SETUP_SCHOOL_NAME, SETUP_SCHOOL_SLUG, SETUP_ADMIN_NAME, SETUP_ADMIN_EMAIL and an 8+ character SETUP_ADMIN_PASSWORD.');
   process.exitCode = 1;
 } else {
   try {

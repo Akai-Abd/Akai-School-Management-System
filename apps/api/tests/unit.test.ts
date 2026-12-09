@@ -25,6 +25,7 @@ import { TAB_PATHS, pathToPublicPage, pathToTab, publicPageToPath, tabToPath } f
 import { DEMO_STUDENTS, DEMO_WORKSPACES } from '../../web/src/lib/demo-data.js';
 import { formatCurrency, formatPaise } from '../../web/src/lib/format.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
+import { seedUserSchema } from '../src/lib/user-seed.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
   assert.equal(parseTrustProxy(''), false);
@@ -68,13 +69,13 @@ test('parseCsv parses quoted fields, commas, and multiline cells without trailin
   ]);
 });
 
-test('initialSetupSchema normalizes slug/email and enforces 14-char password', () => {
+test('initialSetupSchema normalizes slug/email and enforces 8-char password', () => {
   const valid = initialSetupSchema.safeParse({
     schoolName: ' Akai Public School ',
     schoolSlug: ' Akai-Main ',
     adminName: ' Ada Lovelace ',
     adminEmail: 'ADMIN@EXAMPLE.TEST',
-    adminPassword: 'CorrectHorseBatteryStaple14!',
+    adminPassword: 'Password8!',
   });
   assert.equal(valid.success, true);
   if (valid.success) {
@@ -88,7 +89,7 @@ test('initialSetupSchema normalizes slug/email and enforces 14-char password', (
       schoolSlug: 'bad slug!',
       adminName: 'Ada',
       adminEmail: 'admin@example.test',
-      adminPassword: 'CorrectHorseBatteryStaple14!',
+      adminPassword: 'Password8!',
     }).success,
     false,
   );
@@ -98,10 +99,22 @@ test('initialSetupSchema normalizes slug/email and enforces 14-char password', (
       schoolSlug: 'akai',
       adminName: 'Ada',
       adminEmail: 'admin@example.test',
-      adminPassword: 'too-short',
+      adminPassword: '1234567',
     }).success,
     false,
   );
+});
+
+test('seedUserSchema normalizes email, enforces 8-char password, and checks customer WhatsApp', () => {
+  const admin = seedUserSchema.safeParse({ email: ' Baba@Example.com ', password: 'Password8!' });
+  assert.equal(admin.success, true);
+  if (admin.success) {
+    assert.equal(admin.data.email, 'baba@example.com');
+    assert.equal(admin.data.role, 'school_admin');
+  }
+  assert.equal(seedUserSchema.safeParse({ email: 'baba@example.com', password: 'short' }).success, false);
+  assert.equal(seedUserSchema.safeParse({ email: 'baba@example.com', password: 'Password8!', role: 'customer' }).success, false);
+  assert.equal(seedUserSchema.safeParse({ email: 'baba@example.com', password: 'Password8!', role: 'customer', whatsappNumber: '9876543210' }).success, true);
 });
 
 test('tab route helpers round-trip all tabs and normalize paths', () => {

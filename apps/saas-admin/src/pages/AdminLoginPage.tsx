@@ -82,7 +82,7 @@ export function AdminLoginPage({
           </div>
           <div className="mb-4">
             <label className="form-label small fw-semibold">
-              Password {setupRequired && <span className="text-secondary fw-normal">(14+ characters)</span>}
+              Password {setupRequired && <span className="text-secondary fw-normal">(8+ characters)</span>}
             </label>
             <input
               className="form-control"
@@ -90,7 +90,7 @@ export function AdminLoginPage({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={setupRequired ? 14 : 1}
+              minLength={setupRequired ? 8 : 1}
             />
           </div>
           <button className="btn btn-primary w-100 fw-semibold py-2" disabled={busy}>

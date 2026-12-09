@@ -1,5 +1,6 @@
 import argon2 from 'argon2';
 import { z } from 'zod';
+import { passwordSchema } from '@akai/contracts';
 import { prisma } from '../db.js';
 
 export const initialSetupSchema = z.object({
@@ -7,7 +8,7 @@ export const initialSetupSchema = z.object({
   schoolSlug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80),
   adminName: z.string().trim().min(2).max(160),
   adminEmail: z.string().trim().email().max(254).transform((v) => v.toLowerCase()),
-  adminPassword: z.string().min(14).max(128),
+  adminPassword: passwordSchema,
 });
 
 export type InitialSetupInput = z.infer<typeof initialSetupSchema>;

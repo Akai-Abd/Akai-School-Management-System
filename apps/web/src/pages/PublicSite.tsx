@@ -311,7 +311,7 @@ export function PublicSite({
               <label className="form-label">Email<input className="form-control" type="email" required value={regEmail} onChange={(e) => setRegEmail(e.target.value)} /></label>
               <label className="form-label">WhatsApp number<input className="form-control mono" placeholder="+919876543210" required value={regWhatsapp} onChange={(e) => setRegWhatsapp(e.target.value)} /></label>
             </div>
-            <label className="form-label">Password (14+ characters)<input className="form-control" type="password" required minLength={14} value={regPassword} onChange={(e) => setRegPassword(e.target.value)} /></label>
+            <label className="form-label">Password (8+ characters)<input className="form-control" type="password" required minLength={8} value={regPassword} onChange={(e) => setRegPassword(e.target.value)} /></label>
             <div className="dialog-actions">
               <button type="button" className="btn btn-light" onClick={() => onNavigatePage('login')}>Already registered? Sign in</button>
               <button className="btn btn-primary" disabled={busy}>{busy ? 'Creating…' : selectedPlan ? 'Create Account & Order' : 'Register'}</button>

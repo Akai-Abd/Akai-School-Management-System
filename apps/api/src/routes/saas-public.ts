@@ -95,7 +95,7 @@ saasPublicRouter.post('/register', publicLimiter, async (req, res, next) => {
   try {
     const parsed = customerRegisterSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check your registration details (14+ char password and valid WhatsApp number).', details: parsed.error.flatten(), requestId: res.locals.requestId });
+      return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check your registration details (8+ char password and valid WhatsApp number).', details: parsed.error.flatten(), requestId: res.locals.requestId });
     }
 
     const [existingEmail, existingWa] = await Promise.all([

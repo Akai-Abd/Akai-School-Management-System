@@ -55,7 +55,7 @@ const FAQ_NOTES = [
   {
     icon: 'bi-shield-lock',
     label: 'Passwords & sessions:',
-    text: 'Passwords require at least 14 characters. Forgot password? emails a 30-minute single-use link when SMTP is configured. Sessions expire after 30 minutes of inactivity or 12 hours.',
+    text: 'Passwords require at least 8 characters. Forgot password? emails a 30-minute single-use link when SMTP is configured. Sessions expire after 30 minutes of inactivity or 12 hours.',
   },
   {
     icon: 'bi-grid',

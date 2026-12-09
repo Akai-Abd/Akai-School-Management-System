@@ -108,10 +108,13 @@ export const upiBillingConfigSchema = z.object({
   whatsappSupportNumber: whatsappPhoneSchema,
 });
 
+export const PASSWORD_MIN_LENGTH = 8;
+export const passwordSchema = z.string().min(PASSWORD_MIN_LENGTH).max(128);
+
 export const customerRegisterSchema = z.object({
   name: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()),
-  password: z.string().min(14).max(128),
+  password: passwordSchema,
   whatsappNumber: whatsappPhoneSchema,
   companyOrSchoolName: z.string().trim().min(2).max(160),
   gstin: z.string().trim().toUpperCase().max(20).optional(),

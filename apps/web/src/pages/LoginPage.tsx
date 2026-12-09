@@ -279,10 +279,10 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
             <label className="form-label mt-3" htmlFor="setup-admin-email">Administrator email</label>
             <input id="setup-admin-email" className="form-control" type="email" autoComplete="email" maxLength={254} required value={email} onChange={(e) => setEmail(e.target.value)} />
             <label className="form-label mt-3" htmlFor="setup-admin-password">Password</label>
-            <input id="setup-admin-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} />
-            <small className="password-hint">Use at least 14 characters.</small>
+            <input id="setup-admin-password" className="form-control" type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <small className="password-hint">Use at least 8 characters.</small>
             <label className="form-label mt-3" htmlFor="setup-confirm-password">Confirm password</label>
-            <input id="setup-confirm-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+            <input id="setup-confirm-password" className="form-control" type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
             {message && <div className={`alert alert-${messageTone} mt-3`} role="status">{message}</div>}
             <button className="btn btn-primary w-100 mt-4" disabled={busy}>{busy ? 'Creating workspace…' : 'Create school & sign in'}</button>
             <button className="login-text-button" type="button" onClick={() => { setResetMode('login'); setMessage(''); }}>Already set up? Sign in</button>
@@ -298,10 +298,10 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
         ) : resetMode === 'complete' ? (
           <form onSubmit={(event) => void completeReset(event)}>
             <label className="form-label" htmlFor="new-password">New password</label>
-            <input id="new-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} />
-            <small className="password-hint">Use at least 14 characters.</small>
+            <input id="new-password" className="form-control" type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <small className="password-hint">Use at least 8 characters.</small>
             <label className="form-label mt-3" htmlFor="confirm-password">Confirm new password</label>
-            <input id="confirm-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+            <input id="confirm-password" className="form-control" type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
             {message && <div className="alert alert-danger mt-3" role="alert">{message}</div>}
             <button className="btn btn-primary w-100 mt-4" disabled={busy}>{busy ? 'Saving…' : 'Set new password'}</button>
             <button className="login-text-button" type="button" onClick={startResetRequest}>Request a new reset link</button>
@@ -327,6 +327,9 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
             </button>
             <button className="login-text-button" type="button" onClick={() => { setResetMode('request'); setMessage(''); setPassword(''); }}>
               Forgot password?
+            </button>
+            <button className="login-text-button" type="button" onClick={() => navigatePublic('register')}>
+              Create a new account
             </button>
           </form>
         )}

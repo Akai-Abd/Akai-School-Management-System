@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
+import { PASSWORD_MIN_LENGTH, passwordSchema } from '@akai/contracts';
 import { prisma } from '../db.js';
 import { requireAuth, type RoleCode } from '../authz.js';
 import { env, getSessionCookieOptions } from '../env.js';
@@ -14,11 +15,11 @@ import { recordPlatformAudit } from '../saas/audit.js';
 export const sessionRouter = Router();
 const loginSchema = z.object({ email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()), password: z.string().min(1).max(256), schoolId: z.string().uuid().optional() });
 const resetRequestSchema = z.object({ email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()) });
-const resetCompleteSchema = z.object({ token: z.string().length(43), password: z.string().min(14).max(128) });
+const resetCompleteSchema = z.object({ token: z.string().length(43), password: passwordSchema });
 const superAdminSetupSchema = z.object({
   name: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()),
-  password: z.string().min(14).max(128),
+  password: passwordSchema,
 });
 
 const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -60,7 +61,7 @@ sessionRouter.post('/setup', setupLimiter, async (req, res, next) => {
   try {
     const input = initialSetupSchema.safeParse(req.body);
     if (!input.success) {
-      return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Enter valid school details, email, and a 14+ character password.', requestId: res.locals.requestId });
+      return res.status(400).json({ code: 'VALIDATION_ERROR', message: `Enter valid school details, email, and an ${PASSWORD_MIN_LENGTH}+ character password.`, requestId: res.locals.requestId });
     }
     const { school, user } = await createInitialSchool(input.data);
     const csrfToken = await establishSession(req, user, { schoolId: school.id, role: 'school_admin' });
@@ -88,7 +89,7 @@ sessionRouter.post('/super-admin-setup', setupLimiter, async (req, res, next) =>
   try {
     const input = superAdminSetupSchema.safeParse(req.body);
     if (!input.success) {
-      return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Enter valid name, email, and a 14+ character password.', requestId: res.locals.requestId });
+      return res.status(400).json({ code: 'VALIDATION_ERROR', message: `Enter valid name, email, and an ${PASSWORD_MIN_LENGTH}+ character password.`, requestId: res.locals.requestId });
     }
     const passwordHash = await argon2.hash(input.data.password, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
     await ensurePlatformDefaults();
@@ -184,7 +185,7 @@ sessionRouter.post('/password-reset/request', passwordResetLimiter, async (req, 
 sessionRouter.post('/password-reset/complete', passwordResetLimiter, async (req, res, next) => {
   try {
     const input = resetCompleteSchema.safeParse(req.body);
-    if (!input.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Use a valid reset link and a password with at least 14 characters.', requestId: res.locals.requestId });
+    if (!input.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: `Use a valid reset link and a password with at least ${PASSWORD_MIN_LENGTH} characters.`, requestId: res.locals.requestId });
     const tokenHash = hashResetToken(input.data.token);
     const candidate = await prisma.passwordResetToken.findUnique({
       where: { tokenHash },

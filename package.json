@@ -17,6 +17,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "setup:school": "npm --workspace @akai/api run setup",
+    "user:set": "npm --workspace @akai/api run user:set",
     "check:no-gateway": "node scripts/check-no-gateway.mjs",
     "test": "npm run build:contracts && npm --workspace @akai/api test",
     "start": "npm --workspace @akai/api start"

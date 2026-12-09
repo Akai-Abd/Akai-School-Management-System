@@ -49,7 +49,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'What are the password requirements?',
-    a: 'Passwords must be 14 to 128 characters long and are hashed with Argon2id.',
+    a: 'Passwords must be 8 to 128 characters long and are hashed with Argon2id.',
   },
   {
     q: 'Why was I signed out automatically?',
