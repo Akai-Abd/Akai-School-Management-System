@@ -75,11 +75,13 @@ export function CustomerPortal({
     e.preventDefault();
     if (!payOrder) return;
     const f = new FormData(e.currentTarget);
+    const installId = String(f.get('installationId') ?? '').trim().toUpperCase();
     try {
       await writeApi(`/api/v1/customer/orders/${payOrder.id}/submit-utr`, {
         method: f.get('method'),
         utrOrReference: f.get('utrOrReference'),
         payerUpiId: f.get('payerUpiId') || undefined,
+        installationId: installId || undefined,
       });
       setPayOrder(null);
       setTone('info');
@@ -136,6 +138,7 @@ export function CustomerPortal({
         companyOrSchoolName: f.get('companyOrSchoolName'),
         whatsappNumber: f.get('whatsappNumber'),
         gstin: f.get('gstin'),
+        billingAddress: f.get('billingAddress'),
       }, undefined, 'PATCH');
       setShowProfile(false);
       setTone('info');
@@ -202,6 +205,9 @@ export function CustomerPortal({
                 <div className="small text-secondary mb-3">
                   {activeSub.expiresAt ? `Valid until ${activeSub.expiresAt.slice(0, 10)}` : 'Pending activation'}
                   {activeSub.pendingInstallId && ` · Bound ID: ${activeSub.pendingInstallId}`}
+                  {!activeLicense && (
+                    <div className="mt-1">Steps: 1. Pay UPI &amp; submit UTR → 2. Admin approves → 3. License key appears automatically.</div>
+                  )}
                 </div>
                 {(activeSub.status === 'awaiting_installation_id' || activeSub.status === 'pending_payment') && (
                   <form className="d-flex gap-2 flex-wrap" onSubmit={(e) => void submitInstallId(activeSub.id, e)}>
@@ -324,6 +330,7 @@ export function CustomerPortal({
             <label className="form-label">Payment Method<select name="method" className="form-select"><option value="upi">UPI</option><option value="qr">UPI QR</option><option value="bank_transfer">Bank Transfer (NEFT/IMPS)</option></select></label>
             <label className="form-label">UTR / Transaction Reference<input name="utrOrReference" className="form-control mono" placeholder="e.g. 431209876543" required minLength={4} /></label>
             <label className="form-label">Your UPI ID (optional)<input name="payerUpiId" className="form-control mono" placeholder="yourname@okicici" /></label>
+            <label className="form-label">Installation ID (optional — auto-issues key on approval)<input name="installationId" className="form-control mono" placeholder="AKAI-INST-XXXX-XXXX-XXXX" defaultValue={activeSub?.pendingInstallId ?? ''} onChange={(e) => { e.target.value = e.target.value.toUpperCase(); }} /></label>
             <div className="dialog-actions">
               <button type="button" className="btn btn-light" onClick={() => setPayOrder(null)}>Cancel</button>
               <button className="btn btn-primary">Submit UTR for Verification</button>
@@ -368,6 +375,7 @@ export function CustomerPortal({
             <label className="form-label">Company / School Name<input name="companyOrSchoolName" className="form-control" defaultValue={data.customer.companyOrSchoolName} required /></label>
             <label className="form-label">WhatsApp Number<input name="whatsappNumber" className="form-control mono" defaultValue={data.customer.whatsappNumber} required /></label>
             <label className="form-label">GSTIN (optional)<input name="gstin" className="form-control mono" defaultValue={data.customer.gstin ?? ''} /></label>
+            <label className="form-label">Billing Address / City (optional)<input name="billingAddress" className="form-control" defaultValue={data.customer.billingAddress ?? ''} /></label>
             <div className="dialog-actions"><button type="button" className="btn btn-light" onClick={() => setShowProfile(false)}>Cancel</button><button className="btn btn-primary">Save</button></div>
           </form>
         </div>

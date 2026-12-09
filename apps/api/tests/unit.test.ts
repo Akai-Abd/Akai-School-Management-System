@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  adminConfirmPaymentSchema,
   calculateOrderTotals,
   currencyAmountSchema,
+  customerRegisterSchema,
   installationIdSchema,
+  utrSubmissionSchema,
   whatsappPhoneSchema,
 } from '@akai/contracts';
 import {
@@ -256,6 +259,29 @@ test('SaaS contracts normalize WhatsApp phones, validate Installation IDs, compu
   assert.match(uri, /^upi:\/\/pay\?/);
   assert.match(uri, /pa=akai%40okaxis/);
   assert.match(uri, /am=944\.00/);
+
+  const reg = customerRegisterSchema.parse({
+    name: 'Admin User',
+    email: 'Admin@School.org',
+    password: 'Password123',
+    whatsappNumber: '9876543210',
+    companyOrSchoolName: 'Greenway School',
+    billingAddress: 'Pune, MH',
+  });
+  assert.equal(reg.email, 'admin@school.org');
+  assert.equal(reg.billingAddress, 'Pune, MH');
+
+  const utrBlankInstall = utrSubmissionSchema.parse({ utrOrReference: '123456', installationId: '   ' });
+  assert.equal(utrBlankInstall.installationId, undefined);
+  const utrWithInstall = utrSubmissionSchema.parse({ utrOrReference: '123456', installationId: 'akai-inst-12ab-34cd-56ef' });
+  assert.equal(utrWithInstall.installationId, 'AKAI-INST-12AB-34CD-56EF');
+
+  const confirmWithInstall = adminConfirmPaymentSchema.parse({
+    utrOrReference: '123456',
+    reason: 'Verified',
+    installationId: 'akai-inst-1111-2222-3333',
+  });
+  assert.equal(confirmWithInstall.installationId, 'AKAI-INST-1111-2222-3333');
 });
 
 test('Meta WhatsApp webhook signature verification enforces exact HMAC-SHA256', () => {

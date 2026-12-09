@@ -462,5 +462,97 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
       assert.equal(cronOk.status, 200);
       assert.equal(((await cronOk.json()) as { ok: boolean }).ok, true);
     }
+
+    // Duplicate pending order reuse + delete order + customer details + delete customer
+    const dupOrd1 = await fetch(`${baseUrl}/api/v1/customer/subscriptions/${subId}/renew`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: custCookie, 'X-CSRF-Token': regBody.csrfToken, 'Idempotency-Key': `dup1-${runId}` },
+      body: JSON.stringify({ orderType: 'renewal' }),
+    });
+    assert.equal(dupOrd1.status, 201);
+    const dup1Body = (await dupOrd1.json()) as { data: { id: string } };
+
+    const dupOrd2 = await fetch(`${baseUrl}/api/v1/customer/subscriptions/${subId}/renew`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: custCookie, 'X-CSRF-Token': regBody.csrfToken, 'Idempotency-Key': `dup2-${runId}` },
+      body: JSON.stringify({ orderType: 'renewal' }),
+    });
+    assert.equal(dupOrd2.status, 200);
+    assert.equal(((await dupOrd2.json()) as { data: { id: string } }).data.id, dup1Body.data.id);
+
+    // Paid order cannot be deleted, pending order can be deleted
+    const delPaid = await fetch(`${baseUrl}/api/v1/super-admin/orders/${ordBody.data.id}`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+    });
+    assert.equal(delPaid.status, 409);
+
+    const delPending = await fetch(`${baseUrl}/api/v1/super-admin/orders/${dup1Body.data.id}`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+    });
+    assert.equal(delPending.status, 200);
+
+    // Register a second school user with billingAddress, submit UTR + Installation ID together, approve in 1 step, then delete customer
+    const cust2Email = `school2-${runId}@example.test`;
+    const reg2Res = await fetch(`${baseUrl}/api/v1/public/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: regCookie, 'X-CSRF-Token': regCsrf },
+      body: JSON.stringify({
+        name: 'School Admin Two',
+        companyOrSchoolName: 'Beta High School',
+        email: cust2Email,
+        whatsappNumber: `+9197${String(Date.now()).slice(-8)}`,
+        billingAddress: 'Pune, MH',
+        password,
+      }),
+    });
+    assert.equal(reg2Res.status, 201);
+    const reg2Cookie = reg2Res.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const reg2Body = (await reg2Res.json()) as { csrfToken: string; customer: { id: string } };
+
+    const ord2Res = await fetch(`${baseUrl}/api/v1/public/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: reg2Cookie, 'X-CSRF-Token': reg2Body.csrfToken, 'Idempotency-Key': `ord2-${runId}` },
+      body: JSON.stringify({ planId: plansBody.plans[0]!.id }),
+    });
+    assert.equal(ord2Res.status, 201);
+    const ord2Id = ((await ord2Res.json()) as { data: { id: string } }).data.id;
+
+    const utr2Res = await fetch(`${baseUrl}/api/v1/customer/orders/${ord2Id}/submit-utr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: reg2Cookie, 'X-CSRF-Token': reg2Body.csrfToken },
+      body: JSON.stringify({ method: 'upi', utrOrReference: `UTR2-${runId}`, installationId: 'AKAI-INST-7777-8888-9999' }),
+    });
+    assert.equal(utr2Res.status, 201);
+
+    const detailRes = await fetch(`${baseUrl}/api/v1/super-admin/customers/${reg2Body.customer.id}`, {
+      headers: { Cookie: saCookie },
+    });
+    assert.equal(detailRes.status, 200);
+    const detailBody = (await detailRes.json()) as { data: { billingAddress: string; subscriptions: Array<{ pendingInstallId: string }> } };
+    assert.equal(detailBody.data.billingAddress, 'Pune, MH');
+    assert.equal(detailBody.data.subscriptions[0]?.pendingInstallId, 'AKAI-INST-7777-8888-9999');
+
+    const approve2Res = await fetch(`${baseUrl}/api/v1/super-admin/orders/${ord2Id}/confirm-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ utrOrReference: `UTR2-${runId}`, method: 'upi', reason: '1-step approval' }),
+    });
+    assert.equal(approve2Res.status, 200);
+    const approve2Body = (await approve2Res.json()) as { issuedLicense: { installationId: string } | null };
+    assert.equal(approve2Body.issuedLicense?.installationId, 'AKAI-INST-7777-8888-9999');
+
+    const delCustRes = await fetch(`${baseUrl}/api/v1/super-admin/customers/${reg2Body.customer.id}`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+    });
+    assert.equal(delCustRes.status, 200);
+    assert.equal(((await delCustRes.json()) as { data: { userDeleted: boolean } }).data.userDeleted, true);
+
+    const detailAfterDel = await fetch(`${baseUrl}/api/v1/super-admin/customers/${reg2Body.customer.id}`, {
+      headers: { Cookie: saCookie },
+    });
+    assert.equal(detailAfterDel.status, 404);
   });
 });

@@ -31,6 +31,7 @@ export function PublicSite({
   const [regCompany, setRegCompany] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regWhatsapp, setRegWhatsapp] = useState('');
+  const [regBillingAddress, setRegBillingAddress] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regError, setRegError] = useState('');
   const [accountCreated, setAccountCreated] = useState(false);
@@ -86,6 +87,7 @@ export function PublicSite({
             companyOrSchoolName: regCompany,
             email: regEmail,
             whatsappNumber: regWhatsapp,
+            ...(regBillingAddress.trim() ? { billingAddress: regBillingAddress.trim() } : {}),
             password: regPassword,
           }),
         });
@@ -311,6 +313,7 @@ export function PublicSite({
               <label className="form-label">Email<input className="form-control" type="email" required value={regEmail} onChange={(e) => setRegEmail(e.target.value)} /></label>
               <label className="form-label">WhatsApp number<input className="form-control mono" placeholder="+919876543210" required value={regWhatsapp} onChange={(e) => setRegWhatsapp(e.target.value)} /></label>
             </div>
+            <label className="form-label">City / Billing Address (optional)<input className="form-control" placeholder="e.g. Pune, Maharashtra" value={regBillingAddress} onChange={(e) => setRegBillingAddress(e.target.value)} /></label>
             <label className="form-label">Password (8+ characters)<input className="form-control" type="password" required minLength={8} value={regPassword} onChange={(e) => setRegPassword(e.target.value)} /></label>
             <div className="dialog-actions">
               <button type="button" className="btn btn-light" onClick={() => onNavigatePage('login')}>Already registered? Sign in</button>

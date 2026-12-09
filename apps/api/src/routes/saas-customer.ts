@@ -11,7 +11,7 @@ import { prisma } from '../db.js';
 import { requireAuth, requireCustomer } from '../authz.js';
 import { recordPlatformAudit } from '../saas/audit.js';
 import { executeLicenseTransferInTx, issueLicenseInTx } from '../saas/license-service.js';
-import { buildUpiPaymentUri, buildWhatsAppDeepLink, makeOrderNumber } from '../saas/upi-billing.js';
+import { buildUpiPaymentUri, buildWhatsAppDeepLink, findReusablePendingOrder, makeOrderNumber } from '../saas/upi-billing.js';
 import { sendWhatsAppMessage } from '../saas/whatsapp-service.js';
 
 export const saasCustomerRouter = Router();
@@ -122,17 +122,26 @@ saasCustomerRouter.post('/orders/:orderId/submit-utr', async (req, res, next) =>
       return res.status(409).json({ code: 'ORDER_CLOSED', message: `Order is already ${order.status}.`, requestId: res.locals.requestId });
     }
 
-    const payment = await prisma.saaSPayment.create({
-      data: {
-        orderId: order.id,
-        provider: 'upi_direct',
-        method: parsed.data.method,
-        amountPaise: order.totalPaise,
-        status: 'submitted',
-        utrOrReference: parsed.data.utrOrReference,
-        payerUpiId: parsed.data.payerUpiId ?? null,
-        notes: parsed.data.notes ?? null,
-      },
+    const payment = await prisma.$transaction(async (tx) => {
+      const createdPayment = await tx.saaSPayment.create({
+        data: {
+          orderId: order.id,
+          provider: 'upi_direct',
+          method: parsed.data.method,
+          amountPaise: order.totalPaise,
+          status: 'submitted',
+          utrOrReference: parsed.data.utrOrReference,
+          payerUpiId: parsed.data.payerUpiId ?? null,
+          notes: parsed.data.notes ?? null,
+        },
+      });
+      if (parsed.data.installationId && order.subscriptionId) {
+        await tx.saaSSubscription.update({
+          where: { id: order.subscriptionId },
+          data: { pendingInstallId: parsed.data.installationId },
+        });
+      }
+      return createdPayment;
     });
 
     await recordPlatformAudit(prisma, {
@@ -244,6 +253,28 @@ saasCustomerRouter.post('/subscriptions/:subscriptionId/renew', async (req, res,
     const targetPlanId = body.data.planId ?? sub.planId;
     const plan = await prisma.subscriptionPlan.findFirst({ where: { id: targetPlanId, isActive: true } });
     if (!plan) return res.status(404).json({ code: 'PLAN_NOT_FOUND', message: 'Target plan unavailable.', requestId: res.locals.requestId });
+
+    const reusableOrder = await findReusablePendingOrder({
+      customerId,
+      planId: plan.id,
+      orderType: body.data.orderType,
+      subscriptionId: sub.id,
+    });
+    if (reusableOrder) {
+      const billing = await prisma.billingPaymentConfig.findUnique({ where: { id: 'default' } });
+      const upiUri = billing ? buildUpiPaymentUri({ upiVpa: billing.upiVpa, upiPayeeName: billing.upiPayeeName, amountPaise: reusableOrder.totalPaise, orderNumber: reusableOrder.orderNumber }) : '';
+      return res.json({
+        data: reusableOrder,
+        paymentInstructions: billing
+          ? {
+              ...billing,
+              upiUri,
+              whatsappLink: buildWhatsAppDeepLink(billing.whatsappSupportNumber, `Renewal Order ${reusableOrder.orderNumber} for ${plan.name} (₹${(reusableOrder.totalPaise / 100).toFixed(2)})`),
+            }
+          : null,
+        replay: true,
+      });
+    }
 
     const totals = calculateOrderTotals(plan.pricePaise, plan.gstRateBps);
     const activeLicense = await prisma.license.findFirst({ where: { subscriptionId: sub.id, status: { in: ['active', 'expired'] } }, orderBy: { issuedAt: 'desc' } });

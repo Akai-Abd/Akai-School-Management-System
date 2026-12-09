@@ -11,7 +11,7 @@ import { prisma } from '../db.js';
 import { establishSession } from './session.js';
 import { getPublicLicenseKeys } from '../saas/license-crypto.js';
 import { ensurePlatformDefaults } from '../saas/platform-seed.js';
-import { buildUpiPaymentUri, buildWhatsAppDeepLink, makeOrderNumber } from '../saas/upi-billing.js';
+import { buildUpiPaymentUri, buildWhatsAppDeepLink, findReusablePendingOrder, makeOrderNumber } from '../saas/upi-billing.js';
 import {
   processInboundWhatsAppText,
   sendWhatsAppMessage,
@@ -123,6 +123,7 @@ saasPublicRouter.post('/register', publicLimiter, async (req, res, next) => {
           companyOrSchoolName: parsed.data.companyOrSchoolName,
           whatsappNumber: parsed.data.whatsappNumber,
           gstin: parsed.data.gstin ?? null,
+          billingAddress: parsed.data.billingAddress || null,
         },
       });
       await recordPlatformAudit(tx, {
@@ -215,6 +216,24 @@ saasPublicRouter.post('/orders', publicLimiter, async (req, res, next) => {
 
     const totals = calculateOrderTotals(plan.pricePaise, plan.gstRateBps, coupon ? { discountType: coupon.discountType, discountValue: coupon.discountValue } : null);
     const whatsappNumber = parsed.data.whatsappNumber ?? customer.whatsappNumber;
+
+    const reusableOrder = await findReusablePendingOrder({
+      customerId: customer.id,
+      planId: plan.id,
+      orderType: parsed.data.orderType,
+      subscriptionId: parsed.data.subscriptionId ?? null,
+      couponId: coupon?.id ?? null,
+      installationId: parsed.data.installationId ?? null,
+    });
+    if (reusableOrder) {
+      const upiUri = billing ? buildUpiPaymentUri({ upiVpa: billing.upiVpa, upiPayeeName: billing.upiPayeeName, amountPaise: reusableOrder.totalPaise, orderNumber: reusableOrder.orderNumber }) : '';
+      const whatsappText = `Hello Akai Billing,\nOrder: ${reusableOrder.orderNumber}\nPlan: ${plan.name}\nAmount: ₹${(reusableOrder.totalPaise / 100).toFixed(2)}\nCompany: ${customer.companyOrSchoolName}`;
+      return res.json({
+        data: reusableOrder,
+        paymentInstructions: billing ? { ...billing, upiUri, whatsappLink: buildWhatsAppDeepLink(billing.whatsappSupportNumber, whatsappText) } : null,
+        replay: true,
+      });
+    }
 
     const created = await prisma.$transaction(async (tx) => {
       let subscriptionId = parsed.data.subscriptionId ?? null;

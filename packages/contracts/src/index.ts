@@ -118,6 +118,7 @@ export const customerRegisterSchema = z.object({
   whatsappNumber: whatsappPhoneSchema,
   companyOrSchoolName: z.string().trim().min(2).max(160),
   gstin: z.string().trim().toUpperCase().max(20).optional(),
+  billingAddress: z.string().trim().max(400).optional(),
 });
 
 export const saasOrderCreateSchema = z.object({
@@ -129,11 +130,17 @@ export const saasOrderCreateSchema = z.object({
   subscriptionId: z.string().uuid().optional(),
 });
 
+const optionalInstallationIdSchema = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  installationIdSchema.optional(),
+);
+
 export const utrSubmissionSchema = z.object({
   method: z.enum(['upi', 'qr', 'bank_transfer', 'cash']).default('upi'),
   utrOrReference: z.string().trim().min(4).max(80),
   payerUpiId: z.string().trim().max(120).optional(),
   notes: z.string().trim().max(240).optional(),
+  installationId: optionalInstallationIdSchema,
 });
 
 export const adminConfirmPaymentSchema = z.object({
@@ -141,6 +148,7 @@ export const adminConfirmPaymentSchema = z.object({
   method: z.enum(['upi', 'qr', 'bank_transfer', 'cash']).default('upi'),
   reason: z.string().trim().min(3).max(240),
   autoIssueIfInstallationPresent: z.boolean().default(true),
+  installationId: optionalInstallationIdSchema,
 });
 
 export const licenseIssueInputSchema = z.object({

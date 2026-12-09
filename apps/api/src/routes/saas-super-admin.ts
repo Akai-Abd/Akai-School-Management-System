@@ -277,6 +277,77 @@ saasSuperAdminRouter.get('/customers', async (req, res, next) => {
   } catch (e) { return next(e); }
 });
 
+saasSuperAdminRouter.get('/customers/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid customer ID.', requestId: res.locals.requestId });
+    const customer = await prisma.customer.findUnique({
+      where: { id: id.data },
+      include: {
+        user: { select: { id: true, name: true, email: true, status: true, createdAt: true } },
+        linkedSchool: { select: { id: true, name: true } },
+        subscriptions: { include: { plan: true }, orderBy: { createdAt: 'desc' } },
+        orders: { include: { plan: true, payments: { orderBy: { createdAt: 'desc' } }, invoice: true }, orderBy: { createdAt: 'desc' }, take: 50 },
+        licenses: { include: { plan: true }, orderBy: { issuedAt: 'desc' }, take: 50 },
+        transfers: { orderBy: { createdAt: 'desc' }, take: 25 },
+      },
+    });
+    if (!customer) return res.status(404).json({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found.', requestId: res.locals.requestId });
+    return res.json({ data: customer });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.delete('/customers/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid customer ID.', requestId: res.locals.requestId });
+
+    const deleted = await prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.findUnique({
+        where: { id: id.data },
+        include: { user: { select: { id: true, email: true, platformRole: true } } },
+      });
+      if (!customer) throw Object.assign(new Error('Customer not found.'), { status: 404, code: 'CUSTOMER_NOT_FOUND' });
+      if (customer.user.platformRole !== 'customer') {
+        throw Object.assign(new Error('Platform admin accounts cannot be deleted here.'), { status: 409, code: 'CANNOT_DELETE_ADMIN' });
+      }
+
+      await tx.licenseTransfer.deleteMany({ where: { customerId: customer.id } });
+      await tx.licenseActivation.deleteMany({ where: { license: { customerId: customer.id } } });
+      await tx.license.deleteMany({ where: { customerId: customer.id } });
+      await tx.saaSPayment.deleteMany({ where: { order: { customerId: customer.id } } });
+      await tx.saaSInvoice.deleteMany({ where: { customerId: customer.id } });
+      await tx.saaSOrder.deleteMany({ where: { customerId: customer.id } });
+      await tx.whatsAppMessage.deleteMany({ where: { customerId: customer.id } });
+      await tx.saaSSubscription.deleteMany({ where: { customerId: customer.id } });
+      await tx.customer.delete({ where: { id: customer.id } });
+
+      const [memberships, audits, modules] = await Promise.all([
+        tx.schoolMembership.count({ where: { userId: customer.userId } }),
+        tx.auditLog.count({ where: { actorId: customer.userId } }),
+        tx.schoolModuleRecord.count({ where: { createdById: customer.userId } }),
+      ]);
+      const userDeleted = memberships === 0 && audits === 0 && modules === 0;
+      if (userDeleted) {
+        await tx.user.delete({ where: { id: customer.userId } });
+      }
+
+      await recordPlatformAudit(tx, {
+        actorId: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        action: 'customer.deleted',
+        entityType: 'customer',
+        entityId: customer.id,
+        metadata: { email: customer.user.email, companyOrSchoolName: customer.companyOrSchoolName, userDeleted },
+        ipAddress: req.ip ?? null,
+      });
+      return { id: customer.id, userDeleted };
+    });
+
+    return res.json({ data: deleted });
+  } catch (e) { return next(e); }
+});
+
 saasSuperAdminRouter.patch('/customers/:id/status', async (req, res, next) => {
   try {
     const id = z.string().uuid().safeParse(req.params.id);
@@ -304,6 +375,7 @@ saasSuperAdminRouter.get('/orders', async (req, res, next) => {
       where: parsedStatus.success ? { status: parsedStatus.data } : {},
       include: {
         customer: { include: { user: { select: { name: true, email: true } } } },
+        subscription: { select: { id: true, status: true, pendingInstallId: true } },
         plan: true,
         payments: { orderBy: { createdAt: 'desc' } },
         invoice: true,
@@ -312,6 +384,84 @@ saasSuperAdminRouter.get('/orders', async (req, res, next) => {
       take: 150,
     });
     return res.json({ data: orders });
+  } catch (e) { return next(e); }
+});
+
+async function deleteUnpaidOrdersInTx(
+  tx: Prisma.TransactionClient,
+  orders: Array<{ id: string; subscriptionId: string | null }>,
+) {
+  if (!orders.length) return 0;
+  const orderIds = orders.map((o) => o.id);
+  const subIds = [...new Set(orders.map((o) => o.subscriptionId).filter((s): s is string => Boolean(s)))];
+
+  await tx.saaSPayment.deleteMany({ where: { orderId: { in: orderIds } } });
+  await tx.saaSInvoice.deleteMany({ where: { orderId: { in: orderIds } } });
+  const deleted = await tx.saaSOrder.deleteMany({ where: { id: { in: orderIds } } });
+
+  if (subIds.length) {
+    await tx.saaSSubscription.deleteMany({
+      where: {
+        id: { in: subIds },
+        status: 'pending_payment',
+        orders: { none: {} },
+        licenses: { none: {} },
+      },
+    });
+  }
+  return deleted.count;
+}
+
+saasSuperAdminRouter.delete('/orders/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid order ID.', requestId: res.locals.requestId });
+
+    const result = await prisma.$transaction(async (tx) => {
+      const order = await tx.saaSOrder.findUnique({ where: { id: id.data }, select: { id: true, orderNumber: true, status: true, subscriptionId: true } });
+      if (!order) throw Object.assign(new Error('Order not found.'), { status: 404, code: 'ORDER_NOT_FOUND' });
+      if (order.status === 'paid') {
+        throw Object.assign(new Error('Paid orders cannot be deleted; use Refund instead.'), { status: 409, code: 'ORDER_PAID' });
+      }
+      const deletedCount = await deleteUnpaidOrdersInTx(tx, [order]);
+      await recordPlatformAudit(tx, {
+        actorId: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        action: 'saas.order_deleted',
+        entityType: 'saas_order',
+        entityId: order.id,
+        metadata: { orderNumber: order.orderNumber, status: order.status },
+        ipAddress: req.ip ?? null,
+      });
+      return { deletedCount };
+    });
+    return res.json({ data: result });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.delete('/orders', async (req, res, next) => {
+  try {
+    if (req.query.scope !== 'pending') {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Specify ?scope=pending to clear unpaid orders.', requestId: res.locals.requestId });
+    }
+    const result = await prisma.$transaction(async (tx) => {
+      const orders = await tx.saaSOrder.findMany({
+        where: { status: { in: ['created', 'payment_pending', 'cancelled'] } },
+        select: { id: true, subscriptionId: true },
+      });
+      const deletedCount = await deleteUnpaidOrdersInTx(tx, orders);
+      await recordPlatformAudit(tx, {
+        actorId: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        action: 'saas.orders_cleared',
+        entityType: 'saas_order',
+        entityId: 'bulk_pending',
+        metadata: { deletedCount },
+        ipAddress: req.ip ?? null,
+      });
+      return { deletedCount };
+    });
+    return res.json({ data: result });
   } catch (e) { return next(e); }
 });
 
@@ -329,6 +479,7 @@ saasSuperAdminRouter.post('/orders/:id/confirm-payment', async (req, res, next) 
       actorRole: req.session.platformRole ?? 'super_admin',
       reason: parsed.data.reason,
       autoIssueIfInstallationPresent: parsed.data.autoIssueIfInstallationPresent,
+      installationId: parsed.data.installationId ?? null,
       ipAddress: req.ip ?? null,
     });
 

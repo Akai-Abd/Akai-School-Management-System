@@ -111,25 +111,104 @@ export function OverviewSection({ onToast }: { onToast: (msg: string, tone?: 'in
   );
 }
 
+type ConfirmOrderTarget = {
+  id: string;
+  orderNumber: string;
+  totalPaise: number;
+  customerName: string;
+  defaultUtr?: string | undefined;
+  defaultMethod?: string | undefined;
+  defaultInstallId?: string | null | undefined;
+};
+
+function ConfirmPaymentModal({
+  order,
+  onClose,
+  onConfirmed,
+  onToast,
+}: {
+  order: ConfirmOrderTarget;
+  onClose: () => void;
+  onConfirmed: () => void;
+  onToast: (msg: string, tone?: 'info' | 'danger') => void;
+}) {
+  async function submitConfirm(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const installId = String(f.get('installationId') ?? '').trim().toUpperCase();
+    try {
+      const res = await writeApi<{ issuedLicense: { licenseNumber: string } | null }>(`/api/v1/super-admin/orders/${order.id}/confirm-payment`, {
+        utrOrReference: f.get('utrOrReference'),
+        method: f.get('method'),
+        reason: f.get('reason'),
+        installationId: installId || undefined,
+        autoIssueIfInstallationPresent: true,
+      });
+      onClose();
+      onToast(res.issuedLicense ? `Approved & license ${res.issuedLicense.licenseNumber} issued!` : 'Payment confirmed! Customer can now enter Installation ID or receive it via WhatsApp.');
+      onConfirmed();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Confirmation failed.', 'danger');
+    }
+  }
+
+  return (
+    <div className="modal-overlay">
+      <form className="modal-box" onSubmit={(e) => void submitConfirm(e)}>
+        <div className="panel-head"><h2>Approve &amp; Activate — {order.orderNumber}</h2><button type="button" className="btn-close" onClick={onClose} /></div>
+        <p className="small text-secondary">Amount expected: <b>{formatInr(order.totalPaise)}</b> from <b>{order.customerName}</b></p>
+        <div className="mb-3"><label className="form-label small">Verified UTR / Bank Reference</label><input name="utrOrReference" className="form-control mono" defaultValue={order.defaultUtr ?? ''} required minLength={4} /></div>
+        <div className="mb-3">
+          <label className="form-label small">Method</label>
+          <select name="method" className="form-select" defaultValue={order.defaultMethod ?? 'upi'}>
+            <option value="upi">UPI</option><option value="qr">UPI QR</option><option value="bank_transfer">Bank Transfer</option><option value="cash">Cash</option>
+          </select>
+        </div>
+        <div className="mb-3">
+          <label className="form-label small">Installation ID (optional — issues license key immediately)</label>
+          <input name="installationId" className="form-control mono" placeholder="AKAI-INST-XXXX-XXXX-XXXX" defaultValue={order.defaultInstallId ?? ''} onChange={(e) => { e.target.value = e.target.value.toUpperCase(); }} />
+        </div>
+        <div className="mb-3"><label className="form-label small">Verification Note / Reason</label><input name="reason" className="form-control" defaultValue="Verified against bank statement" required /></div>
+        <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={onClose}>Cancel</button><button className="btn btn-success">Approve &amp; Activate</button></div>
+      </form>
+    </div>
+  );
+}
+
 export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  type CustomerRow = {
+    id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; status: 'active' | 'suspended';
+    user: { name: string; email: string };
+    _count: { orders: number; licenses: number };
+    subscriptions: Array<{ status: string; expiresAt: string | null; pendingInstallId?: string | null; plan: { name: string } }>;
+  };
+  type CustomerDetail = CustomerRow & {
+    billingAddress: string | null;
+    createdAt: string;
+    user: { id: string; name: string; email: string; status: string; createdAt: string };
+    orders: Array<{
+      id: string; orderNumber: string; orderType: string; totalPaise: number; status: string; createdAt: string;
+      plan: { name: string };
+      payments: Array<{ id: string; utrOrReference: string; method: string; status: string }>;
+    }>;
+    licenses: Array<{ id: string; licenseNumber: string; installationId: string; status: string; expiresAt: string; licenseKey: string; plan: { name: string } }>;
+  };
   const [q, setQ] = useState('');
-  const [rows, setRows] = useState<Array<{
-    id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; status: 'active' | 'suspended';
-    user: { name: string; email: string };
-    _count: { orders: number; licenses: number };
-    subscriptions: Array<{ status: string; expiresAt: string | null; plan: { name: string } }>;
-  }>>(() => getCachedApi<{ data: Array<{
-    id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; status: 'active' | 'suspended';
-    user: { name: string; email: string };
-    _count: { orders: number; licenses: number };
-    subscriptions: Array<{ status: string; expiresAt: string | null; plan: { name: string } }>;
-  }> }>('/api/v1/super-admin/customers?q=')?.data ?? []);
+  const [rows, setRows] = useState<CustomerRow[]>(() => getCachedApi<{ data: CustomerRow[] }>('/api/v1/super-admin/customers?q=')?.data ?? []);
+  const [detail, setDetail] = useState<CustomerDetail | null>(null);
+  const [confirmingOrder, setConfirmingOrder] = useState<ConfirmOrderTarget | null>(null);
 
   const load = useCallback(() => {
-    apiGet<{ data: typeof rows }>(`/api/v1/super-admin/customers?q=${encodeURIComponent(q)}`)
+    apiGet<{ data: CustomerRow[] }>(`/api/v1/super-admin/customers?q=${encodeURIComponent(q)}`)
       .then((res) => setRows(res.data || []))
       .catch((e: Error) => onToast(e.message, 'danger'));
   }, [q, onToast]);
+
+  const loadDetail = useCallback((id: string) => {
+    apiGet<{ data: CustomerDetail }>(`/api/v1/super-admin/customers/${id}`)
+      .then((res) => setDetail(res.data))
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
 
   useEffect(() => {
     const timer = setTimeout(load, q ? 200 : 0);
@@ -142,15 +221,40 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
       await writeApi(`/api/v1/super-admin/customers/${id}/status`, { status: next }, 'PATCH');
       onToast(`Customer marked ${next}.`);
       load();
+      if (detail?.id === id) loadDetail(id);
     } catch (e) {
       onToast(e instanceof Error ? e.message : 'Update failed.', 'danger');
+    }
+  }
+
+  async function deleteCustomer(c: CustomerRow) {
+    if (!window.confirm(`Delete ${c.companyOrSchoolName} (${c.user.email})? This permanently removes their user login, ${c._count.orders} order(s), and ${c._count.licenses} license(s).`)) return;
+    try {
+      await writeApi(`/api/v1/super-admin/customers/${c.id}`, undefined, 'DELETE');
+      onToast(`Deleted ${c.companyOrSchoolName}.`);
+      if (detail?.id === c.id) setDetail(null);
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Delete failed.', 'danger');
+    }
+  }
+
+  async function deleteOrder(orderId: string) {
+    if (!window.confirm('Delete this unpaid order?')) return;
+    try {
+      await writeApi(`/api/v1/super-admin/orders/${orderId}`, undefined, 'DELETE');
+      onToast('Order deleted.');
+      if (detail) loadDetail(detail.id);
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Delete failed.', 'danger');
     }
   }
 
   return (
     <div className="card-panel">
       <div className="panel-head">
-        <div><h2>Customers</h2><p>Search registered buyers, WhatsApp numbers, and subscription status.</p></div>
+        <div><h2>Customers &amp; Schools</h2><p>View full school registration details, activate plans, or remove test accounts.</p></div>
         <input className="form-control form-control-sm" style={{ width: 'min(280px, 100%)' }} placeholder="Search name, company, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="table-responsive">
@@ -161,15 +265,20 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
               const sub = c.subscriptions[0];
               return (
                 <tr key={c.id}>
-                  <td><b>{c.companyOrSchoolName}</b><div className="small text-secondary">{c.user.name} · {c.user.email}</div></td>
+                  <td>
+                    <button type="button" className="btn btn-link p-0 text-start fw-bold text-decoration-none" onClick={() => loadDetail(c.id)}>{c.companyOrSchoolName}</button>
+                    <div className="small text-secondary">{c.user.name} · {c.user.email}</div>
+                  </td>
                   <td className="mono">{c.whatsappNumber}</td>
                   <td>{sub ? `${sub.plan.name} (${sub.status.replace(/_/g, ' ')})` : 'No subscription'}</td>
                   <td>{c._count.orders} orders · {c._count.licenses} keys</td>
                   <td><span className={`badge-pill ${c.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{c.status}</span></td>
-                  <td>
-                    <button className="btn btn-sm btn-outline-secondary" onClick={() => void toggleStatus(c.id, c.status)}>
+                  <td className="d-flex gap-1 flex-wrap">
+                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => loadDetail(c.id)}>Details</button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => void toggleStatus(c.id, c.status)}>
                       {c.status === 'active' ? 'Suspend' : 'Activate'}
                     </button>
+                    <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void deleteCustomer(c)}>Delete</button>
                   </td>
                 </tr>
               );
@@ -178,6 +287,113 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
           </tbody>
         </table>
       </div>
+
+      {detail && (
+        <div className="modal-overlay">
+          <div className="modal-box" style={{ maxWidth: 760 }}>
+            <div className="panel-head">
+              <div>
+                <h2>{detail.companyOrSchoolName}</h2>
+                <p className="small text-secondary mb-0">Registered {detail.createdAt.slice(0, 10)} · Status: <b>{detail.status}</b></p>
+              </div>
+              <button type="button" className="btn-close" onClick={() => setDetail(null)} />
+            </div>
+
+            <div className="row g-2 small mb-3 border rounded p-2">
+              <div className="col-sm-6"><b>Admin / Contact:</b> {detail.user.name}</div>
+              <div className="col-sm-6"><b>Email:</b> {detail.user.email}</div>
+              <div className="col-sm-6"><b>WhatsApp:</b> <span className="mono">{detail.whatsappNumber}</span></div>
+              <div className="col-sm-6"><b>GSTIN:</b> <span className="mono">{detail.gstin || '—'}</span></div>
+              <div className="col-12"><b>Address / City:</b> {detail.billingAddress || '—'}</div>
+              <div className="col-12">
+                <b>Subscription:</b>{' '}
+                {detail.subscriptions[0]
+                  ? `${detail.subscriptions[0].plan.name} · ${detail.subscriptions[0].status.replace(/_/g, ' ')}${detail.subscriptions[0].pendingInstallId ? ` · Install ID: ${detail.subscriptions[0].pendingInstallId}` : ''}${detail.subscriptions[0].expiresAt ? ` · Expires ${detail.subscriptions[0].expiresAt.slice(0, 10)}` : ''}`
+                  : 'None'}
+              </div>
+            </div>
+
+            <h3 className="h6 fw-bold">Orders ({detail.orders.length})</h3>
+            <div className="table-responsive mb-3">
+              <table className="table table-sm align-middle">
+                <thead><tr><th>Order</th><th>Plan</th><th>Total</th><th>UTR</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  {detail.orders.map((o) => {
+                    const latestPay = o.payments[0];
+                    return (
+                      <tr key={o.id}>
+                        <td className="mono">{o.orderNumber}</td>
+                        <td>{o.plan.name}</td>
+                        <td>{formatInr(o.totalPaise)}</td>
+                        <td className="mono small">{latestPay ? latestPay.utrOrReference : '—'}</td>
+                        <td>{o.status.replace(/_/g, ' ')}</td>
+                        <td className="d-flex gap-1">
+                          {o.status === 'payment_pending' && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() => setConfirmingOrder({
+                                id: o.id,
+                                orderNumber: o.orderNumber,
+                                totalPaise: o.totalPaise,
+                                customerName: detail.companyOrSchoolName,
+                                defaultUtr: latestPay?.utrOrReference,
+                                defaultMethod: latestPay?.method,
+                                defaultInstallId: detail.subscriptions[0]?.pendingInstallId ?? null,
+                              })}
+                            >
+                              Approve &amp; Activate
+                            </button>
+                          )}
+                          {o.status !== 'paid' && (
+                            <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void deleteOrder(o.id)}>Delete</button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!detail.orders.length && <tr><td colSpan={6} className="text-center text-secondary">No orders.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            <h3 className="h6 fw-bold">Licenses ({detail.licenses.length})</h3>
+            <div className="table-responsive mb-3">
+              <table className="table table-sm align-middle">
+                <thead><tr><th>License No</th><th>Installation ID</th><th>Status</th><th>Expires</th></tr></thead>
+                <tbody>
+                  {detail.licenses.map((l) => (
+                    <tr key={l.id}>
+                      <td className="mono">{l.licenseNumber}</td>
+                      <td className="mono">{l.installationId}</td>
+                      <td>{l.status}</td>
+                      <td>{l.expiresAt.slice(0, 10)}</td>
+                    </tr>
+                  ))}
+                  {!detail.licenses.length && <tr><td colSpan={4} className="text-center text-secondary">No licenses issued.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="d-flex justify-content-between gap-2 flex-wrap">
+              <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => void deleteCustomer(detail)}>Delete Customer Account</button>
+              <button type="button" className="btn btn-light btn-sm" onClick={() => setDetail(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmingOrder && (
+        <ConfirmPaymentModal
+          order={confirmingOrder}
+          onClose={() => setConfirmingOrder(null)}
+          onConfirmed={() => {
+            load();
+            if (detail) loadDetail(detail.id);
+          }}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }
@@ -434,12 +650,13 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
   type OrderRow = {
     id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string; whatsappNumber: string;
     customer: { companyOrSchoolName: string; user: { email: string } };
+    subscription?: { id: string; status: string; pendingInstallId: string | null } | null;
     plan: { name: string };
     payments: Array<{ id: string; utrOrReference: string; method: string; status: string }>;
   };
   const [statusFilter, setStatusFilter] = useState('');
   const [orders, setOrders] = useState<OrderRow[]>(() => getCachedApi<{ data: OrderRow[] }>('/api/v1/super-admin/orders')?.data ?? []);
-  const [confirmingOrder, setConfirmingOrder] = useState<(typeof orders)[number] | null>(null);
+  const [confirmingOrder, setConfirmingOrder] = useState<ConfirmOrderTarget | null>(null);
 
   const load = useCallback(() => {
     apiGet<{ data: typeof orders }>(`/api/v1/super-admin/orders${statusFilter ? `?status=${statusFilter}` : ''}`)
@@ -449,22 +666,25 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
 
   useEffect(() => { load(); }, [load]);
 
-  async function submitConfirm(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!confirmingOrder) return;
-    const f = new FormData(e.currentTarget);
+  async function deleteOrder(id: string) {
+    if (!window.confirm('Delete this unpaid order?')) return;
     try {
-      const res = await writeApi<{ issuedLicense: { licenseNumber: string } | null }>(`/api/v1/super-admin/orders/${confirmingOrder.id}/confirm-payment`, {
-        utrOrReference: f.get('utrOrReference'),
-        method: f.get('method'),
-        reason: f.get('reason'),
-        autoIssueIfInstallationPresent: true,
-      });
-      setConfirmingOrder(null);
-      onToast(res.issuedLicense ? `Payment verified & license ${res.issuedLicense.licenseNumber} issued via WhatsApp!` : 'Payment confirmed! WhatsApp sent asking customer for Installation ID.');
+      await writeApi(`/api/v1/super-admin/orders/${id}`, undefined, 'DELETE');
+      onToast('Order deleted.');
       load();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Confirmation failed.', 'danger');
+      onToast(err instanceof Error ? err.message : 'Delete failed.', 'danger');
+    }
+  }
+
+  async function clearPendingOrders() {
+    if (!window.confirm('Delete all unpaid / pending orders? Paid and refunded orders will be kept.')) return;
+    try {
+      const res = await writeApi<{ data: { deletedCount: number } }>('/api/v1/super-admin/orders?scope=pending', undefined, 'DELETE');
+      onToast(`Cleared ${res.data.deletedCount} unpaid order(s).`);
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Clear failed.', 'danger');
     }
   }
 
@@ -483,13 +703,16 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
   return (
     <div className="card-panel">
       <div className="panel-head">
-        <div><h2>Orders & UPI Verification</h2><p>Verify incoming UPI UTR references to activate subscriptions and trigger WhatsApp key delivery.</p></div>
-        <select className="form-select form-select-sm" style={{ width: 'min(200px, 100%)' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="">All statuses</option>
-          <option value="payment_pending">Pending payment</option>
-          <option value="paid">Paid</option>
-          <option value="refunded">Refunded</option>
-        </select>
+        <div><h2>Orders &amp; UPI Verification</h2><p>Approve UPI payments, activate licenses in 1 step, or clear unpaid orders.</p></div>
+        <div className="d-flex gap-2 flex-wrap">
+          <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void clearPendingOrders()}>Clear Unpaid Orders</button>
+          <select className="form-select form-select-sm" style={{ width: 'min(200px, 100%)' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="payment_pending">Pending payment</option>
+            <option value="paid">Paid</option>
+            <option value="refunded">Refunded</option>
+          </select>
+        </div>
       </div>
       <div className="table-responsive">
         <table className="table align-middle">
@@ -503,14 +726,34 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
                   <td>{o.customer.companyOrSchoolName}<div className="small text-secondary mono">{o.whatsappNumber}</div></td>
                   <td>{o.plan.name}</td>
                   <td className="fw-bold">{formatInr(o.totalPaise)}</td>
-                  <td className="mono">{latestPay ? `${latestPay.utrOrReference} (${latestPay.status})` : '—'}</td>
+                  <td className="mono">
+                    {latestPay ? `${latestPay.utrOrReference} (${latestPay.status})` : '—'}
+                    {o.subscription?.pendingInstallId && <div className="small text-secondary">ID: {o.subscription.pendingInstallId}</div>}
+                  </td>
                   <td><span className={`badge-pill ${o.status === 'paid' ? 'badge-success' : o.status === 'refunded' ? 'badge-danger' : 'badge-warning'}`}>{o.status.replace(/_/g, ' ')}</span></td>
-                  <td>
+                  <td className="d-flex gap-1 flex-wrap">
                     {o.status === 'payment_pending' && (
-                      <button className="btn btn-sm btn-primary" onClick={() => setConfirmingOrder(o)}>Confirm UTR</button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => setConfirmingOrder({
+                          id: o.id,
+                          orderNumber: o.orderNumber,
+                          totalPaise: o.totalPaise,
+                          customerName: o.customer.companyOrSchoolName,
+                          defaultUtr: latestPay?.utrOrReference,
+                          defaultMethod: latestPay?.method,
+                          defaultInstallId: o.subscription?.pendingInstallId ?? null,
+                        })}
+                      >
+                        Approve &amp; Activate
+                      </button>
+                    )}
+                    {o.status !== 'paid' && (
+                      <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void deleteOrder(o.id)}>Delete</button>
                     )}
                     {o.status === 'paid' && (
-                      <button className="btn btn-sm btn-outline-danger" onClick={() => void refundOrder(o.id)}>Refund</button>
+                      <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void refundOrder(o.id)}>Refund</button>
                     )}
                   </td>
                 </tr>
@@ -522,21 +765,12 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
       </div>
 
       {confirmingOrder && (
-        <div className="modal-overlay">
-          <form className="modal-box" onSubmit={(e) => void submitConfirm(e)}>
-            <div className="panel-head"><h2>Verify UPI Payment — {confirmingOrder.orderNumber}</h2><button type="button" className="btn-close" onClick={() => setConfirmingOrder(null)} /></div>
-            <p className="small text-secondary">Amount expected: <b>{formatInr(confirmingOrder.totalPaise)}</b> from <b>{confirmingOrder.customer.companyOrSchoolName}</b></p>
-            <div className="mb-3"><label className="form-label small">Verified UTR / Bank Reference</label><input name="utrOrReference" className="form-control mono" defaultValue={confirmingOrder.payments[0]?.utrOrReference ?? ''} required /></div>
-            <div className="mb-3">
-              <label className="form-label small">Method</label>
-              <select name="method" className="form-select" defaultValue={confirmingOrder.payments[0]?.method ?? 'upi'}>
-                <option value="upi">UPI</option><option value="qr">UPI QR</option><option value="bank_transfer">Bank Transfer</option><option value="cash">Cash</option>
-              </select>
-            </div>
-            <div className="mb-3"><label className="form-label small">Verification Note / Reason</label><input name="reason" className="form-control" defaultValue="Verified against bank statement" required /></div>
-            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setConfirmingOrder(null)}>Cancel</button><button className="btn btn-success">Confirm Payment & Notify WhatsApp</button></div>
-          </form>
-        </div>
+        <ConfirmPaymentModal
+          order={confirmingOrder}
+          onClose={() => setConfirmingOrder(null)}
+          onConfirmed={load}
+          onToast={onToast}
+        />
       )}
     </div>
   );

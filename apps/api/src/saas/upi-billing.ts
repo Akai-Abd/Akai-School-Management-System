@@ -36,6 +36,37 @@ export function makeInvoiceNumber(now = new Date()): string {
   return `SINV-${ym}-${randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
+export async function findReusablePendingOrder(params: {
+  customerId: string;
+  planId: string;
+  orderType: 'new' | 'renewal' | 'upgrade' | 'downgrade';
+  subscriptionId?: string | null;
+  couponId?: string | null;
+  installationId?: string | null;
+}) {
+  const existing = await prisma.saaSOrder.findFirst({
+    where: {
+      customerId: params.customerId,
+      planId: params.planId,
+      orderType: params.orderType,
+      status: 'payment_pending',
+      ...(params.subscriptionId ? { subscriptionId: params.subscriptionId } : {}),
+      ...(params.couponId !== undefined ? { couponId: params.couponId } : {}),
+      payments: { none: { status: 'verified' } },
+    },
+    include: { plan: true },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!existing) return null;
+  if (params.installationId && existing.subscriptionId) {
+    await prisma.saaSSubscription.update({
+      where: { id: existing.subscriptionId },
+      data: { pendingInstallId: params.installationId },
+    });
+  }
+  return existing;
+}
+
 export async function confirmSaaSOrderPayment(params: {
   orderId: string;
   utrOrReference: string;
@@ -44,6 +75,7 @@ export async function confirmSaaSOrderPayment(params: {
   actorRole: string;
   reason: string;
   autoIssueIfInstallationPresent: boolean;
+  installationId?: string | null;
   ipAddress?: string | null;
 }) {
   return prisma.$transaction(async (tx) => {
@@ -149,17 +181,22 @@ export async function confirmSaaSOrderPayment(params: {
           planId: order.planId,
           productId: order.plan.productId,
           status: 'awaiting_installation_id',
+          pendingInstallId: params.installationId ?? null,
         },
       });
       await tx.saaSOrder.update({ where: { id: order.id }, data: { subscriptionId: subscription.id } });
-    } else if (subscription.status === 'pending_payment' || !subscription.pendingInstallId) {
+    } else if (subscription.status === 'pending_payment' || !subscription.pendingInstallId || params.installationId) {
       subscription = await tx.saaSSubscription.update({
         where: { id: subscription.id },
-        data: { status: 'awaiting_installation_id', planId: order.planId },
+        data: {
+          status: subscription.status === 'pending_payment' || !subscription.pendingInstallId ? 'awaiting_installation_id' : subscription.status,
+          planId: order.planId,
+          ...(params.installationId ? { pendingInstallId: params.installationId } : {}),
+        },
       });
     }
 
-    let targetInstallId = subscription.pendingInstallId;
+    let targetInstallId = params.installationId ?? subscription.pendingInstallId;
     if (!targetInstallId && order.orderType !== 'new') {
       const priorLicense = await tx.license.findFirst({
         where: { subscriptionId: subscription.id, status: { in: ['active', 'expired'] } },
