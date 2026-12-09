@@ -12,7 +12,7 @@ studentsRouter.get('/', requireRole('school_admin', 'teacher', 'accountant', 'li
     const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(req.query.pageSize)) || 25));
     const page = Math.min(10_000, Math.max(1, Math.trunc(Number(req.query.page)) || 1));
     const result = await forTenant(req.session.activeSchoolId!, async (tx) => {
-      const where = { schoolId: req.session.activeSchoolId!, status: 'active' as const, ...(q ? { OR: [{ firstName: { contains: q, mode: 'insensitive' as const } }, { lastName: { contains: q, mode: 'insensitive' as const } }, { admissionNumber: { contains: q, mode: 'insensitive' as const } }] } : {}) };
+      const where = { schoolId: req.session.activeSchoolId!, status: 'active' as const, archivedAt: null, ...(q ? { OR: [{ firstName: { contains: q, mode: 'insensitive' as const } }, { lastName: { contains: q, mode: 'insensitive' as const } }, { admissionNumber: { contains: q, mode: 'insensitive' as const } }] } : {}) };
       const [rows, total] = await Promise.all([tx.student.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize, include: { section: { include: { class: true } } } }), tx.student.count({ where })]);
       return { rows, total };
     });
@@ -26,7 +26,7 @@ studentsRouter.post('/', requireRole('school_admin'), async (req, res, next) => 
     if (!input.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check the student details.', details: input.error.flatten(), requestId: res.locals.requestId });
     const schoolId = req.session.activeSchoolId!;
     const row = await forTenant(schoolId, async (tx) => {
-      const section = await tx.section.findFirst({ where: { id: input.data.sectionId, classId: input.data.classId, schoolId, archivedAt: null } });
+      const section = await tx.section.findFirst({ where: { id: input.data.sectionId, classId: input.data.classId, schoolId, archivedAt: null, class: { archivedAt: null } } });
       if (!section) throw Object.assign(new Error('The selected class and section do not match.'), { status: 422, code: 'SECTION_NOT_FOUND' });
       const { dateOfBirth, ...studentInput } = input.data;
       const student = await tx.student.create({ data: { ...studentInput, schoolId, ...(dateOfBirth ? { dateOfBirth: new Date(`${dateOfBirth}T00:00:00.000Z`) } : {}), sectionId: section.id } });

@@ -86,7 +86,7 @@ feesRouter.post('/invoices', requireRole('school_admin', 'accountant'), async (r
         if (!sameRequest) throw Object.assign(new Error('This Idempotency-Key was already used for a different invoice.'), { status: 409, code: 'IDEMPOTENCY_CONFLICT' });
         return { invoice: existing, replay: true };
       }
-      const student = await tx.student.findFirst({ where: { id: parsed.data.studentId, schoolId, status: 'active' }, select: { id: true } });
+      const student = await tx.student.findFirst({ where: { id: parsed.data.studentId, schoolId, status: 'active', archivedAt: null }, select: { id: true } });
       if (!student) throw Object.assign(new Error('Student not found.'), { status: 404, code: 'STUDENT_NOT_FOUND' });
       const sequence = await tx.$queryRaw<Array<{ value: bigint }>>`INSERT INTO "DocumentSequence" (id, "schoolId", kind, prefix, "nextValue", padding, "updatedAt") VALUES (gen_random_uuid(), ${schoolId}::uuid, 'invoice', 'INV-', 1, 6, now()) ON CONFLICT ("schoolId", kind) DO UPDATE SET "nextValue" = "DocumentSequence"."nextValue" + 1, "updatedAt" = now() RETURNING "nextValue" AS value`;
       const number = `INV-${String(sequence[0]!.value).padStart(6, '0')}`;
@@ -118,11 +118,11 @@ feesRouter.post('/payments', requireRole('school_admin', 'accountant'), async (r
         return { payment: existing, replay: true };
       }
       // Lock the student row so concurrent payments for the same student serialize cleanly even with zero invoices.
-      const lockedStudents = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Student" WHERE id = ${parsed.data.studentId}::uuid AND "schoolId" = ${schoolId}::uuid AND status = 'active' FOR UPDATE`;
+      const lockedStudents = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Student" WHERE id = ${parsed.data.studentId}::uuid AND "schoolId" = ${schoolId}::uuid AND status = 'active' AND "archivedAt" IS NULL FOR UPDATE`;
       const student = lockedStudents[0];
       if (!student) throw Object.assign(new Error('Student not found.'), { status: 404, code: 'STUDENT_NOT_FOUND' });
 
-      const invoices = await tx.invoice.findMany({ where: { schoolId, studentId: student.id, status: { not: 'cancelled' } }, include: { allocations: { select: { amount: true } } }, orderBy: [{ dueDate: 'asc' }, { number: 'asc' }] });
+      const invoices = await tx.invoice.findMany({ where: { schoolId, studentId: student.id, status: { in: ['issued', 'partially_paid'] } }, include: { allocations: { select: { amount: true } } }, orderBy: [{ dueDate: 'asc' }, { number: 'asc' }] });
       const sequence = await tx.$queryRaw<Array<{ value: bigint }>>`INSERT INTO "DocumentSequence" (id, "schoolId", kind, prefix, "nextValue", padding, "updatedAt") VALUES (gen_random_uuid(), ${schoolId}::uuid, 'receipt', 'RCT-', 1, 6, now()) ON CONFLICT ("schoolId", kind) DO UPDATE SET "nextValue" = "DocumentSequence"."nextValue" + 1, "updatedAt" = now() RETURNING "nextValue" AS value`;
       const payment = await tx.payment.create({ data: { schoolId, studentId: student.id, receiptNo: `RCT-${String(sequence[0]!.value).padStart(6, '0')}`, amount: amountDecimal, method: parsed.data.method, ...(parsed.data.reference ? { reference: parsed.data.reference } : {}), receivedAt: parsed.data.receivedAt ? new Date(parsed.data.receivedAt) : new Date(), idempotencyKey, createdById: req.session.userId! } });
 

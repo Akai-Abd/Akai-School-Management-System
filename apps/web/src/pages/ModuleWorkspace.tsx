@@ -160,6 +160,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
   const [editing, setEditing] = useState<WorkspaceRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [query, setQuery] = useState('');
 
   const refresh = useCallback(async () => {
@@ -170,7 +171,10 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
   useEffect(() => {
     setMessage('');
     setQuery('');
-    void refresh().catch((e: Error) => setMessage(e.message));
+    void refresh().catch((e: Error) => {
+      setMessageTone('danger');
+      setMessage(e.message);
+    });
   }, [refresh]);
 
   const shown = records.filter((record) =>
@@ -199,8 +203,10 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
       setOpen(false);
       setEditing(null);
       await refresh();
+      setMessageTone('info');
       setMessage(editing ? 'Record updated.' : 'Record saved.');
     } catch (e) {
+      setMessageTone('danger');
       setMessage(e instanceof Error ? e.message : 'Could not save this record.');
     } finally {
       setBusy(false);
@@ -219,11 +225,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
         </button>
       </div>
       {config.note && <div className="workspace-note"><i className="bi bi-info-circle" />{config.note}</div>}
-      {message && (
-        <div className={`alert ${message.includes('Could not') || message.includes('permission') ? 'alert-danger' : 'alert-info'} mx-3`}>
-          {message}
-        </div>
-      )}
+      {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
       <div className="workspace-toolbar">
         <span>{records.length} {records.length === 1 ? 'record' : 'records'}</span>
         <input
@@ -247,7 +249,13 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
             {shown.map((record) => (
               <tr key={record.id}>
                 <td><b>{record.title}</b></td>
-                {config.columns.map((column) => <td key={column.key}>{record.fields[column.key] || '—'}</td>)}
+                {config.columns.map((column) => {
+                  const val =
+                    column.key === 'time' && !record.fields.time && (record.fields.start || record.fields.end)
+                      ? [record.fields.start, record.fields.end].filter(Boolean).join(' – ')
+                      : record.fields[column.key];
+                  return <td key={column.key}>{val !== undefined && val !== '' ? String(val) : '—'}</td>;
+                })}
                 <td>
                   <button className="text-button" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}>Edit</button>
                 </td>
@@ -265,7 +273,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
       </div>
       {open && (
         <div className="modal-backdrop-custom">
-          <form className="form-dialog" onSubmit={(event) => void submit(event)}>
+          <form key={editing?.id ?? 'new'} className="form-dialog" onSubmit={(event) => void submit(event)}>
             <div className="panel-heading">
               <div>
                 <h2>{editing ? `Edit ${config.titleLabel.toLowerCase()}` : config.addLabel}</h2>
@@ -284,12 +292,12 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
                 <label className={`form-label ${field.type === 'textarea' ? 'wide-field' : ''}`} key={field.key}>
                   {field.label}
                   {field.type === 'select' ? (
-                    <select className="form-select" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] || '')}>
+                    <select className="form-select" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] ?? '')}>
                       <option value="">Choose…</option>
                       {field.options?.map((option) => <option key={option}>{option}</option>)}
                     </select>
                   ) : field.type === 'textarea' ? (
-                    <textarea className="form-control" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] || '')} maxLength={4000} rows={3} />
+                    <textarea className="form-control" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] ?? '')} maxLength={4000} rows={3} />
                   ) : (
                     <input
                       className="form-control"
@@ -297,7 +305,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
                       type={field.type || 'text'}
                       required={field.required}
                       placeholder={field.placeholder}
-                      defaultValue={String(editing?.fields[field.key] || '')}
+                      defaultValue={String(editing?.fields[field.key] ?? '')}
                       maxLength={4000}
                       min={field.type === 'number' ? 0 : undefined}
                       step={field.type === 'number' ? 'any' : undefined}

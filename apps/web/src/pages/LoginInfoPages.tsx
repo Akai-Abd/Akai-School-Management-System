@@ -4,7 +4,7 @@ const GUIDE_STEPS = [
   ['1. First-time setup', 'On an empty database, open Akai to run Set up your school (or use npm run setup:school via CLI). Setup permanently locks after creating the first school and School Admin.'],
   ['2. School profile (Settings)', 'Verify your school name, timezone (used for daily attendance dates), and 3-letter currency code.'],
   ['3. Classes & sections (Academics)', 'Create classes and sections before admitting students or uploading a student CSV.'],
-  ['4. Students & bulk CSV (Students / Import & export)', 'Admit students individually, or download the CSV template under Import & export and upload matching class/section names.'],
+  ['4. Students & bulk CSV (Students / Import & export)', 'Admit students individually, or download the CSV template under Import & export and fill in rows using its classId and sectionId columns.'],
   ['5. Daily attendance (Attendance)', 'Pick a section and date to mark present, absent, late, half-day, on leave, or excused registers in bulk.'],
   ['6. Fee invoices & offline receipts (Fees)', 'Create invoices and record offline payments (cash, cheque, demand draft, bank transfer, UPI, card POS). Payments allocate by due date; surplus is kept as student credit.'],
   ['7. Reports & registers (Reports / Modules)', 'Export school summaries from Reports, student CSVs from Import & export, and manage Staff, Library, Transport, Timetable, and other workspace registers.'],
@@ -65,7 +65,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Why did my student CSV import fail or skip rows?',
-    a: 'Classes and sections must exist under Academics before importing, headers must match the downloadable CSV template, and duplicate admission numbers are rejected without overwriting existing records.',
+    a: 'Classes and sections must exist under Academics before downloading the CSV template under Import & export, headers and classId/sectionId values must match the template, and duplicate admission numbers are rejected without overwriting existing records.',
   },
   {
     q: 'Why do I see "You do not have permission for this action"?',

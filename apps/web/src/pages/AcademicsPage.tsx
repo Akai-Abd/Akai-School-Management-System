@@ -6,6 +6,7 @@ export function AcademicsPage() {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
@@ -14,7 +15,10 @@ export function AcademicsPage() {
   }
 
   useEffect(() => {
-    void refresh().catch((e: Error) => setMessage(e.message));
+    void refresh().catch((e: Error) => {
+      setMessageTone('danger');
+      setMessage(e.message);
+    });
   }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -27,8 +31,10 @@ export function AcademicsPage() {
       await writeApi('/api/v1/academics/classes', { name: form.get('name'), sections });
       setOpen(false);
       await refresh();
+      setMessageTone('info');
       setMessage('Class and sections added.');
     } catch (e) {
+      setMessageTone('danger');
       setMessage(e instanceof Error ? e.message : 'Could not add the class.');
     } finally {
       setBusy(false);
@@ -46,7 +52,7 @@ export function AcademicsPage() {
           <i className="bi bi-plus-lg me-2" />Add class
         </button>
       </div>
-      {message && <div className="alert alert-info mx-3">{message}</div>}
+      {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
       <div className="class-grid">
         {classes.map((item) => (
           <div className="class-tile" key={item.id}>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiGet, writeApi } from '../lib/api';
 import type { RosterStudent, SchoolClass } from '../types';
 
@@ -6,14 +6,26 @@ export function AttendancePage() {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [date, setDate] = useState(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()));
+  const dateTouched = useRef(false);
   const [roster, setRoster] = useState<RosterStudent[]>([]);
   const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     apiGet<{ data: SchoolClass[] }>('/api/v1/academics/classes')
       .then((r) => setClasses(r.data || []))
-      .catch(() => setMessage('Could not load class list.'));
+      .catch(() => {
+        setMessageTone('danger');
+        setMessage('Could not load class list.');
+      });
+    apiGet<{ data: { timezone: string } }>('/api/v1/school/settings')
+      .then((r) => {
+        if (!dateTouched.current && r.data?.timezone) {
+          setDate(new Intl.DateTimeFormat('en-CA', { timeZone: r.data.timezone }).format(new Date()));
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -23,7 +35,10 @@ export function AttendancePage() {
     }
     apiGet<{ data: RosterStudent[] }>(`/api/v1/academics/sections/${sectionId}/roster?date=${date}`)
       .then((value) => setRoster(value.data || []))
-      .catch((e: Error) => setMessage(e.message));
+      .catch((e: Error) => {
+        setMessageTone('danger');
+        setMessage(e.message);
+      });
   }, [sectionId, date]);
 
   function setStatus(id: string, status: RosterStudent['status']) {
@@ -39,8 +54,10 @@ export function AttendancePage() {
         date,
         entries: roster.map(({ id, status }) => ({ studentId: id, status })),
       });
+      setMessageTone('info');
       setMessage(`Attendance saved for ${result.count} students.`);
     } catch (e) {
+      setMessageTone('danger');
       setMessage(e instanceof Error ? e.message : 'Could not save attendance.');
     } finally {
       setBusy(false);
@@ -70,10 +87,10 @@ export function AttendancePage() {
         </label>
         <label className="form-label">
           Date
-          <input className="form-control" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <input className="form-control" type="date" value={date} onChange={(e) => { dateTouched.current = true; setDate(e.target.value); }} />
         </label>
       </div>
-      {message && <div className="alert alert-info mx-3">{message}</div>}
+      {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
       <div className="table-responsive">
         <table className="table align-middle">
           <thead>

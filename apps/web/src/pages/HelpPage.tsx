@@ -16,7 +16,7 @@ const GUIDE_CARDS = [
   {
     icon: 'bi-people',
     title: '3. Students & bulk CSV',
-    body: 'Admit students individually under Students, or upload the template CSV under Import & export.',
+    body: 'Admit students individually under Students, or upload the CSV template from Import & export using its classId and sectionId columns.',
     target: 'Students',
     cta: 'Open Students',
   },
@@ -47,7 +47,7 @@ const FAQ_NOTES = [
   {
     icon: 'bi-arrow-left-right',
     label: 'CSV import:',
-    text: 'Download the template under Import & export first. Class and section names must match Academics, and duplicate admission numbers are skipped.',
+    text: 'Download the template under Import & export first so classId and sectionId match your classes in Academics; duplicate admission numbers are rejected.',
   },
   {
     icon: 'bi-shield-lock',

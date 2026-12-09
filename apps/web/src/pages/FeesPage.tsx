@@ -11,6 +11,7 @@ export function FeesPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [studentQuery, setStudentQuery] = useState('');
   const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [modalKind, setModalKind] = useState<'invoice' | 'payment' | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,11 +34,17 @@ export function FeesPage() {
   }, []);
 
   useEffect(() => {
-    void loadInvoices(page).catch((e: Error) => setMessage(e.message));
+    void loadInvoices(page).catch((e: Error) => {
+      setMessageTone('danger');
+      setMessage(e.message);
+    });
   }, [page, loadInvoices]);
 
   useEffect(() => {
-    void loadStudents(studentQuery).catch((e: Error) => setMessage(e.message));
+    void loadStudents(studentQuery).catch((e: Error) => {
+      setMessageTone('danger');
+      setMessage(e.message);
+    });
   }, [studentQuery, loadStudents]);
 
   function openModal(kind: 'invoice' | 'payment') {
@@ -85,8 +92,10 @@ export function FeesPage() {
       }
       closeModal();
       await loadInvoices(page);
+      setMessageTone('info');
       setMessage(kind === 'invoice' ? 'Invoice created.' : 'Offline payment recorded.');
     } catch (e) {
+      setMessageTone('danger');
       setMessage(e instanceof Error ? e.message : 'Could not save this record.');
     } finally {
       setBusy(false);
@@ -109,7 +118,7 @@ export function FeesPage() {
           <button className="btn btn-primary" onClick={() => openModal('payment')}>Record payment</button>
         </div>
       </div>
-      {message && <div className="alert alert-info mx-3">{message}</div>}
+      {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
       <div className="table-responsive">
         <table className="table align-middle">
           <thead>
