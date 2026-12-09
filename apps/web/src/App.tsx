@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import './workspaces.css';
 import { apiGet, setCsrfToken, writeApi } from './lib/api';
+import { seedAllDemoData } from './lib/demo-data';
 import { pathToTab, tabToPath } from './lib/routes';
 import { AcademicsPage } from './pages/AcademicsPage';
 import { AttendancePage } from './pages/AttendancePage';
@@ -80,6 +81,8 @@ export default function App() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  const [seedingDemo, setSeedingDemo] = useState(false);
+  const [demoNotice, setDemoNotice] = useState('');
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -135,8 +138,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void loadOverview(me?.activeSchoolId ?? null);
-  }, [me?.activeSchoolId, loadOverview]);
+    if (active === 'Overview') void loadOverview(me?.activeSchoolId ?? null);
+  }, [active, me?.activeSchoolId, loadOverview]);
+
+  async function handleSeedAllDemo() {
+    setSeedingDemo(true);
+    setError('');
+    setDemoNotice('');
+    try {
+      const result = await seedAllDemoData();
+      await loadOverview(me?.activeSchoolId ?? null);
+      setDemoNotice(
+        `Demo data loaded: ${result.studentsCreated} students, ${result.attendanceMarked} attendance marks, ${result.invoicesCreated} invoices, ${result.workspaceRecordsCreated} workspace records.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load demo data.');
+    } finally {
+      setSeedingDemo(false);
+    }
+  }
 
   async function switchSchool(schoolId: string) {
     setSchoolMenuOpen(false);
@@ -307,7 +327,13 @@ export default function App() {
                   <h1>Good morning, {me.user.name.split(' ')[0]} <span>✦</span></h1>
                   <p>Here’s what’s happening at your school today.</p>
                 </div>
+                {me.role === 'school_admin' && dashboard && dashboard.students === 0 && dashboard.classes === 0 && (
+                  <button className="btn btn-primary invite-btn" type="button" disabled={seedingDemo} onClick={() => void handleSeedAllDemo()}>
+                    {seedingDemo ? 'Loading demo data…' : 'Load demo school data'}
+                  </button>
+                )}
               </div>
+              {demoNotice && <div className="alert alert-info">{demoNotice}</div>}
               {error && <div className="alert alert-warning">{error}</div>}
               <div className="stat-grid">
                 <StatCard icon="bi-people" label="Total students" value={dashboard ? dashboard.students.toLocaleString('en-IN') : '…'} foot={`${dashboard?.classes ?? '—'} active classes`} tone="lavender" />
@@ -393,8 +419,16 @@ export default function App() {
                       <i className="bi bi-calendar2-check" />
                       <span><i className="bi bi-check-lg" /></span>
                     </div>
-                    <b>Attendance is ready</b>
-                    <p>Class attendance summaries will appear here once teachers mark today’s register.</p>
+                    <b>
+                      {dashboard?.attendance.totalMarked
+                        ? `${dashboard.attendance.percentage}% present today`
+                        : 'Attendance is ready'}
+                    </b>
+                    <p>
+                      {dashboard?.attendance.totalMarked
+                        ? `${dashboard.attendance.present} of ${dashboard.attendance.totalMarked} marked present in today’s register.`
+                        : 'Class attendance summaries will appear here once teachers mark today’s register.'}
+                    </p>
                     <button onClick={() => navigate('Attendance')} className="btn btn-outline-primary">
                       Open attendance <i className="bi bi-arrow-right ms-1" />
                     </button>

@@ -5,6 +5,7 @@ import { parseTrustProxy } from '../src/lib/http.js';
 import { schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
 import { TAB_PATHS, pathToPublicPage, pathToTab, publicPageToPath, tabToPath } from '../../web/src/lib/routes.js';
+import { DEMO_STUDENTS, DEMO_WORKSPACES } from '../../web/src/lib/demo-data.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
@@ -101,4 +102,23 @@ test('tab route helpers round-trip all tabs and normalize paths', () => {
   assert.equal(publicPageToPath('guide'), '/guide');
   assert.equal(publicPageToPath('faq'), '/faq');
   assert.equal(publicPageToPath('login'), '/');
+});
+
+test('demo seed covers students and all 10 workspace modules', () => {
+  assert.equal(DEMO_STUDENTS.length, 5);
+  assert.deepEqual(Object.keys(DEMO_WORKSPACES).sort(), [
+    'accounting',
+    'examinations',
+    'homework',
+    'hostel',
+    'library',
+    'messages',
+    'staff',
+    'timetable',
+    'transport',
+    'website',
+  ]);
+  for (const rows of Object.values(DEMO_WORKSPACES)) {
+    assert.ok(rows.length >= 2);
+  }
 });

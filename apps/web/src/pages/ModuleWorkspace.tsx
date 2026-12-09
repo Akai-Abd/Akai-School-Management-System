@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, patchApi, writeApi } from '../lib/api';
+import { seedWorkspaceDemo } from '../lib/demo-data';
 import type { WorkspaceField, WorkspaceKey, WorkspaceRecord } from '../types';
 
 const workspaceConfigs: Record<
@@ -160,6 +161,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
   const [editing, setEditing] = useState<WorkspaceRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [modalError, setModalError] = useState('');
   const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [query, setQuery] = useState('');
 
@@ -169,6 +171,9 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
   }, [moduleKey]);
 
   useEffect(() => {
+    setOpen(false);
+    setEditing(null);
+    setModalError('');
     setMessage('');
     setQuery('');
     void refresh().catch((e: Error) => {
@@ -177,11 +182,28 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
     });
   }, [refresh]);
 
+  async function loadDemo() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const created = await seedWorkspaceDemo(moduleKey);
+      await refresh();
+      setMessageTone('info');
+      setMessage(created ? `${created} demo records loaded.` : 'Records already present.');
+    } catch (e) {
+      setMessageTone('danger');
+      setMessage(e instanceof Error ? e.message : 'Could not load demo records.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const shown = records.filter((record) =>
     `${record.title} ${Object.values(record.fields).join(' ')}`.toLowerCase().includes(query.toLowerCase()),
   );
 
   function startEdit(record: WorkspaceRecord) {
+    setModalError('');
     setEditing(record);
     setOpen(true);
   }
@@ -189,7 +211,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setMessage('');
+    setModalError('');
     const form = new FormData(event.currentTarget);
     const title = String(form.get('title') || '').trim();
     const fields: Record<string, string | number | boolean> = {};
@@ -206,8 +228,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
       setMessageTone('info');
       setMessage(editing ? 'Record updated.' : 'Record saved.');
     } catch (e) {
-      setMessageTone('danger');
-      setMessage(e instanceof Error ? e.message : 'Could not save this record.');
+      setModalError(e instanceof Error ? e.message : 'Could not save this record.');
     } finally {
       setBusy(false);
     }
@@ -220,9 +241,16 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
           <h2>{config.heading}</h2>
           <p>{config.description}</p>
         </div>
-        <button className="btn btn-primary" onClick={() => { setEditing(null); setOpen(true); }}>
-          <i className="bi bi-plus-lg me-2" />{config.addLabel}
-        </button>
+        <div className="action-pair">
+          {records.length === 0 && !query && (
+            <button className="btn btn-light" type="button" disabled={busy} onClick={() => void loadDemo()}>
+              {busy ? 'Loading…' : 'Load demo records'}
+            </button>
+          )}
+          <button className="btn btn-primary" onClick={() => { setModalError(''); setEditing(null); setOpen(true); }}>
+            <i className="bi bi-plus-lg me-2" />{config.addLabel}
+          </button>
+        </div>
       </div>
       {config.note && <div className="workspace-note"><i className="bi bi-info-circle" />{config.note}</div>}
       {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
@@ -283,6 +311,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
                 <i className="bi bi-x-lg" />
               </button>
             </div>
+            {modalError && <div className="alert alert-danger mb-3" role="alert">{modalError}</div>}
             <label className="form-label">
               {config.titleLabel}
               <input className="form-control" name="title" defaultValue={editing?.title || ''} required maxLength={160} />

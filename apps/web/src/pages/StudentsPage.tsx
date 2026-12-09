@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, writeApi } from '../lib/api';
+import { seedDemoStudents } from '../lib/demo-data';
 import type { SchoolClass, Student } from '../types';
 
 const PAGE_SIZE = 25;
@@ -13,6 +14,8 @@ export function StudentsPage() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [modalError, setModalError] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'danger'>('danger');
   const [classId, setClassId] = useState('');
   const [sectionId, setSectionId] = useState('');
 
@@ -28,7 +31,10 @@ export function StudentsPage() {
   }, []);
 
   useEffect(() => {
-    void refresh(page, search).catch((e: Error) => setMessage(e.message));
+    void refresh(page, search).catch((e: Error) => {
+      setMessageTone('danger');
+      setMessage(e.message);
+    });
   }, [page, search, refresh]);
 
   useEffect(() => {
@@ -37,10 +43,28 @@ export function StudentsPage() {
       .catch(() => undefined);
   }, []);
 
+  async function loadDemoStudents() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await seedDemoStudents(classes);
+      setClasses(result.classes);
+      setPage(1);
+      await refresh(1, '');
+      setMessageTone('info');
+      setMessage(`${result.createdCount} demo students added.`);
+    } catch (e) {
+      setMessageTone('danger');
+      setMessage(e instanceof Error ? e.message : 'Could not load demo students.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setMessage('');
+    setModalError('');
     const form = new FormData(event.currentTarget);
     try {
       await writeApi('/api/v1/students', {
@@ -57,8 +81,10 @@ export function StudentsPage() {
       setSectionId('');
       setPage(1);
       await refresh(1, search);
+      setMessageTone('info');
+      setMessage('Student added.');
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'Could not add the student.');
+      setModalError(e instanceof Error ? e.message : 'Could not add the student.');
     } finally {
       setBusy(false);
     }
@@ -73,9 +99,16 @@ export function StudentsPage() {
           <h2>Students</h2>
           <p>{total} active student {total === 1 ? 'record' : 'records'}</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setOpen(true)}>
-          <i className="bi bi-plus-lg me-2" />Add student
-        </button>
+        <div className="action-pair">
+          {total === 0 && !search && (
+            <button className="btn btn-light" type="button" disabled={busy} onClick={() => void loadDemoStudents()}>
+              {busy ? 'Loading…' : 'Load demo students'}
+            </button>
+          )}
+          <button className="btn btn-primary" onClick={() => { setMessage(''); setModalError(''); setOpen(true); }}>
+            <i className="bi bi-plus-lg me-2" />Add student
+          </button>
+        </div>
       </div>
       <input
         className="form-control search-input"
@@ -87,7 +120,7 @@ export function StudentsPage() {
           setPage(1);
         }}
       />
-      {message && <div className="alert alert-danger mx-3">{message}</div>}
+      {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
       <div className="table-responsive">
         <table className="table align-middle">
           <thead>
@@ -136,6 +169,12 @@ export function StudentsPage() {
                 <i className="bi bi-x-lg" />
               </button>
             </div>
+            {!classes.length && (
+              <div className="alert alert-warning mb-3">
+                Create a class and section under Academics first, or use Load demo students.
+              </div>
+            )}
+            {modalError && <div className="alert alert-danger mb-3" role="alert">{modalError}</div>}
             <label className="form-label">
               Admission number
               <input name="admissionNumber" required className="form-control" maxLength={40} />

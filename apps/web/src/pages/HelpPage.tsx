@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { seedAllDemoData } from '../lib/demo-data';
+
 const GUIDE_CARDS = [
   {
     icon: 'bi-gear',
@@ -62,6 +65,27 @@ const FAQ_NOTES = [
 ] as const;
 
 export function HelpPage({ onNavigate }: { onNavigate: (section: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
+
+  async function loadAllDemo() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await seedAllDemoData();
+      setMessageTone('info');
+      setMessage(
+        `Demo data ready: ${result.studentsCreated} new students, ${result.attendanceMarked} attendance marks, ${result.invoicesCreated} invoices, ${result.workspaceRecordsCreated} workspace records.`,
+      );
+    } catch (e) {
+      setMessageTone('danger');
+      setMessage(e instanceof Error ? e.message : 'Could not load demo data.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div className="import-grid">
@@ -83,10 +107,16 @@ export function HelpPage({ onNavigate }: { onNavigate: (section: string) => void
             <h2>Quick reference</h2>
             <p>How imports, accounts, and workspace modules behave</p>
           </div>
-          <button className="btn btn-primary" type="button" onClick={() => onNavigate('Import & export')}>
-            Open Import &amp; export
-          </button>
+          <div className="action-pair">
+            <button className="btn btn-light" type="button" disabled={busy} onClick={() => void loadAllDemo()}>
+              {busy ? 'Loading…' : 'Load full demo data'}
+            </button>
+            <button className="btn btn-primary" type="button" onClick={() => onNavigate('Import & export')}>
+              Open Import &amp; export
+            </button>
+          </div>
         </div>
+        {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
         {FAQ_NOTES.map((note) => (
           <div key={note.label} className="workspace-note">
             <i className={`bi ${note.icon}`} />

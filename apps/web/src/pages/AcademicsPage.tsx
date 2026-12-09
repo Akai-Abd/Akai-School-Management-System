@@ -6,6 +6,7 @@ export function AcademicsPage() {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
+  const [modalError, setModalError] = useState('');
   const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [busy, setBusy] = useState(false);
 
@@ -24,7 +25,7 @@ export function AcademicsPage() {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setMessage('');
+    setModalError('');
     const form = new FormData(event.currentTarget);
     const sections = String(form.get('sections')).split(',').map((x) => x.trim()).filter(Boolean);
     try {
@@ -34,8 +35,7 @@ export function AcademicsPage() {
       setMessageTone('info');
       setMessage('Class and sections added.');
     } catch (e) {
-      setMessageTone('danger');
-      setMessage(e instanceof Error ? e.message : 'Could not add the class.');
+      setModalError(e instanceof Error ? e.message : 'Could not add the class.');
     } finally {
       setBusy(false);
     }
@@ -48,7 +48,7 @@ export function AcademicsPage() {
           <h2>Classes & sections</h2>
           <p>Set up the structure used for admissions and attendance.</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setOpen(true)}>
+        <button className="btn btn-primary" onClick={() => { setModalError(''); setOpen(true); }}>
           <i className="bi bi-plus-lg me-2" />Add class
         </button>
       </div>
@@ -79,6 +79,7 @@ export function AcademicsPage() {
                 <i className="bi bi-x-lg" />
               </button>
             </div>
+            {modalError && <div className="alert alert-danger mb-3" role="alert">{modalError}</div>}
             <label className="form-label">
               Class name
               <input className="form-control" name="name" placeholder="Class 1" required maxLength={80} />

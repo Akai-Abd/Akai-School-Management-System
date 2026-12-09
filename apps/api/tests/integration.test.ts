@@ -216,6 +216,51 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     });
     assert.equal(payConflict.status, 409);
 
+    // Dashboard, settings, classes, roster, student search, invoice list, and workspace CRUD
+    const dashRes = await fetch(`${baseUrl}/api/v1/school/dashboard`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(dashRes.status, 200);
+    assert.equal(((await dashRes.json()) as { data: { students: number } }).data.students, 1);
+
+    const settingsGet = await fetch(`${baseUrl}/api/v1/school/settings`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(settingsGet.status, 200);
+    const settingsPatch = await fetch(`${baseUrl}/api/v1/school/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: adminAuth.cookie, 'X-CSRF-Token': adminAuth.csrfToken },
+      body: JSON.stringify({ timezone: 'UTC' }),
+    });
+    assert.equal(settingsPatch.status, 200);
+
+    const classesGet = await fetch(`${baseUrl}/api/v1/academics/classes`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(classesGet.status, 200);
+    const rosterGet = await fetch(`${baseUrl}/api/v1/academics/sections/${sectionAId}/roster?date=2026-12-09`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(rosterGet.status, 200);
+    const studentsGet = await fetch(`${baseUrl}/api/v1/students?q=Ada`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(studentsGet.status, 200);
+    assert.equal(((await studentsGet.json()) as { total: number }).total, 1);
+    const invoicesGet = await fetch(`${baseUrl}/api/v1/fees/invoices`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(invoicesGet.status, 200);
+
+    const wsCreate = await fetch(`${baseUrl}/api/v1/workspaces/timetable`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: adminAuth.cookie, 'X-CSRF-Token': adminAuth.csrfToken },
+      body: JSON.stringify({ title: 'Math', fields: { day: 'Monday', start: '09:00', end: '09:45' } }),
+    });
+    assert.equal(wsCreate.status, 201);
+    const wsId = ((await wsCreate.json()) as { data: { id: string } }).data.id;
+    const wsList = await fetch(`${baseUrl}/api/v1/workspaces/timetable`, { headers: { Cookie: adminAuth.cookie } });
+    assert.equal(wsList.status, 200);
+    const wsPatch = await fetch(`${baseUrl}/api/v1/workspaces/timetable/${wsId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: adminAuth.cookie, 'X-CSRF-Token': adminAuth.csrfToken },
+      body: JSON.stringify({ title: 'Mathematics', fields: { day: 'Monday', start: '09:00', end: '09:45' } }),
+    });
+    assert.equal(wsPatch.status, 200);
+    const wsDel = await fetch(`${baseUrl}/api/v1/workspaces/timetable/${wsId}`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Cookie: adminAuth.cookie, 'X-CSRF-Token': adminAuth.csrfToken },
+    });
+    assert.equal(wsDel.status, 204);
+
     // Revoking membership invalidates existing session immediately
     await prisma.schoolMembership.updateMany({ where: { userId: adminUserId, schoolId: schoolAId }, data: { active: false } });
     const afterRevoke = await fetch(`${baseUrl}/api/v1/students`, { headers: { Cookie: adminAuth.cookie } });

@@ -11,6 +11,7 @@ export function FeesPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [studentQuery, setStudentQuery] = useState('');
   const [message, setMessage] = useState('');
+  const [modalError, setModalError] = useState('');
   const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [modalKind, setModalKind] = useState<'invoice' | 'payment' | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState('');
@@ -51,18 +52,20 @@ export function FeesPage() {
     setIdempotencyKey(crypto.randomUUID());
     setStudentQuery('');
     setMessage('');
+    setModalError('');
     setModalKind(kind);
   }
 
   function closeModal() {
     setModalKind(null);
+    setModalError('');
     setIdempotencyKey('');
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>, kind: 'invoice' | 'payment') {
     event.preventDefault();
     setBusy(true);
-    setMessage('');
+    setModalError('');
     const form = new FormData(event.currentTarget);
     const key = idempotencyKey || crypto.randomUUID();
     if (!idempotencyKey) setIdempotencyKey(key);
@@ -95,8 +98,7 @@ export function FeesPage() {
       setMessageTone('info');
       setMessage(kind === 'invoice' ? 'Invoice created.' : 'Offline payment recorded.');
     } catch (e) {
-      setMessageTone('danger');
-      setMessage(e instanceof Error ? e.message : 'Could not save this record.');
+      setModalError(e instanceof Error ? e.message : 'Could not save this record.');
     } finally {
       setBusy(false);
     }
@@ -181,6 +183,7 @@ export function FeesPage() {
                 <i className="bi bi-x-lg" />
               </button>
             </div>
+            {modalError && <div className="alert alert-danger mb-3" role="alert">{modalError}</div>}
             <label className="form-label">
               Filter student list
               <input
