@@ -106,8 +106,8 @@ saasPublicRouter.post('/register', publicLimiter, async (req, res, next) => {
     if (existingWa) return res.status(409).json({ code: 'WHATSAPP_EXISTS', message: 'That WhatsApp number is already registered.', requestId: res.locals.requestId });
 
     const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
+    await ensurePlatformDefaults();
     const created = await prisma.$transaction(async (tx) => {
-      await ensurePlatformDefaults(tx);
       const user = await tx.user.create({
         data: {
           name: parsed.data.name,
@@ -135,7 +135,7 @@ saasPublicRouter.post('/register', publicLimiter, async (req, res, next) => {
         ipAddress: req.ip,
       });
       return { user, customer };
-    });
+    }, { maxWait: 5_000, timeout: 15_000 });
 
     const csrfToken = await establishSession(req, { ...created.user, platformRole: 'customer' });
     void sendWhatsAppMessage({

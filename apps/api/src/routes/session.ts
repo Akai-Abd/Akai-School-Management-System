@@ -91,6 +91,7 @@ sessionRouter.post('/super-admin-setup', setupLimiter, async (req, res, next) =>
       return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Enter valid name, email, and a 14+ character password.', requestId: res.locals.requestId });
     }
     const passwordHash = await argon2.hash(input.data.password, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
+    await ensurePlatformDefaults();
     const created = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(72617470)`;
       const existing = await tx.user.count({ where: { platformRole: 'super_admin' } });
@@ -99,7 +100,6 @@ sessionRouter.post('/super-admin-setup', setupLimiter, async (req, res, next) =>
         data: { name: input.data.name, email: input.data.email, passwordHash, platformRole: 'super_admin' },
         select: { id: true, name: true, email: true, authVersion: true, platformRole: true },
       });
-      await ensurePlatformDefaults(tx);
       await recordPlatformAudit(tx, {
         actorId: user.id,
         actorRole: 'super_admin',
@@ -109,7 +109,7 @@ sessionRouter.post('/super-admin-setup', setupLimiter, async (req, res, next) =>
         ipAddress: req.ip,
       });
       return user;
-    });
+    }, { maxWait: 5_000, timeout: 15_000 });
     const csrfToken = await establishSession(req, { ...created, platformRole: 'super_admin' });
     res.setHeader('Cache-Control', 'no-store');
     return res.status(201).json({

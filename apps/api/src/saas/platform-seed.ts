@@ -5,18 +5,17 @@ type DbLike = Prisma.TransactionClient | typeof prisma;
 
 /** Ensure baseline SaaS catalog, payment config, and WhatsApp templates exist (idempotent). */
 export async function ensurePlatformDefaults(db: DbLike = prisma) {
-  let product = await db.product.findUnique({ where: { code: 'AKAI' } });
-  if (!product) {
-    product = await db.product.create({
-      data: {
-        code: 'AKAI',
-        name: 'Akai School OS',
-        description: 'Complete school management, attendance, offline fee ledger, and licensing suite.',
-        installPrefix: 'AKAI-INST',
-        active: true,
-      },
-    });
-  }
+  const product = await db.product.upsert({
+    where: { code: 'AKAI' },
+    create: {
+      code: 'AKAI',
+      name: 'Akai School OS',
+      description: 'Complete school management, attendance, offline fee ledger, and licensing suite.',
+      installPrefix: 'AKAI-INST',
+      active: true,
+    },
+    update: {},
+  });
 
   const planCount = await db.subscriptionPlan.count({ where: { productId: product.id } });
   if (planCount === 0) {
@@ -78,27 +77,25 @@ export async function ensurePlatformDefaults(db: DbLike = prisma) {
     });
   }
 
-  await db.billingPaymentConfig.upsert({
-    where: { id: 'default' },
-    create: {
+  await db.billingPaymentConfig.createMany({
+    data: [{
       id: 'default',
       upiVpa: 'akai@upi',
       upiPayeeName: 'Akai Software Solutions',
       paymentNote: 'Include Order Number in UPI remarks and send UTR on WhatsApp.',
       whatsappSupportNumber: '+919000000000',
-    },
-    update: {},
+    }],
+    skipDuplicates: true,
   });
 
-  await db.whatsAppSettings.upsert({
-    where: { id: 'default' },
-    create: {
+  await db.whatsAppSettings.createMany({
+    data: [{
       id: 'default',
       reminderDaysJson: [7, 3, 1],
       autoIssueOnInstallId: true,
       supportNumber: '+919000000000',
-    },
-    update: {},
+    }],
+    skipDuplicates: true,
   });
 
   const templates = [
@@ -109,13 +106,10 @@ export async function ensurePlatformDefaults(db: DbLike = prisma) {
     { name: 'akai_expiry_reminder', workflowEvent: 'expiry_reminder', bodyPreview: 'Heads up: your {{planName}} license expires in {{daysLeft}} day(s) on {{expiresAt}}. Renew in your portal or reply RENEW.' },
     { name: 'akai_transfer_update', workflowEvent: 'transfer_update', bodyPreview: 'Your license transfer to {{installationId}} is {{status}}. {{extra}}' },
   ];
-  for (const tpl of templates) {
-    await db.whatsAppTemplate.upsert({
-      where: { name: tpl.name },
-      create: { ...tpl, category: 'utility', language: 'en', metaStatus: 'approved' },
-      update: {},
-    });
-  }
+  await db.whatsAppTemplate.createMany({
+    data: templates.map((tpl) => ({ ...tpl, category: 'utility', language: 'en', metaStatus: 'approved' })),
+    skipDuplicates: true,
+  });
 
   return product;
 }
