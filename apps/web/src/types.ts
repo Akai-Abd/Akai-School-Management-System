@@ -18,7 +18,24 @@ export type Me = {
   schools: SchoolMembershipSummary[];
   activeSchoolId: string | null;
   role: string | null;
+  platformRole?: string | null;
+  customer?: { id: string; companyOrSchoolName: string; whatsappNumber: string; status: string } | null;
   csrfToken?: string;
+};
+
+export type PublicPlan = {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  billingCycle: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | 'custom';
+  durationDays: number;
+  pricePaise: number;
+  currency: string;
+  gstRateBps: number;
+  maxActivations: number;
+  features: string[];
+  product: { id: string; code: string; name: string; installPrefix: string };
 };
 
 export type UpcomingEvent = {

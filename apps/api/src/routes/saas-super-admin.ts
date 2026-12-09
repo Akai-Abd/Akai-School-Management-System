@@ -1,0 +1,779 @@
+import { Router } from 'express';
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import {
+  adminConfirmPaymentSchema,
+  couponInputSchema,
+  licenseIssueInputSchema,
+  licenseTransferInputSchema,
+  planInputSchema,
+  transferPolicySchema,
+  upiBillingConfigSchema,
+  whatsappConfigInputSchema,
+  whatsappManualSendSchema,
+  whatsappPhoneSchema,
+  whatsappTemplateInputSchema,
+} from '@akai/contracts';
+import { prisma } from '../db.js';
+import { requireAuth, requirePlatformAdmin } from '../authz.js';
+import { recordPlatformAudit } from '../saas/audit.js';
+import { encryptSecret } from '../saas/crypto-secrets.js';
+import { executeLicenseTransferInTx, issueLicenseInTx } from '../saas/license-service.js';
+import { ensurePlatformDefaults } from '../saas/platform-seed.js';
+import { confirmSaaSOrderPayment } from '../saas/upi-billing.js';
+import { processInboundWhatsAppText, sendWhatsAppMessage } from '../saas/whatsapp-service.js';
+import { runExpiryAndRetryPass } from '../saas/scheduler.js';
+
+export const saasSuperAdminRouter = Router();
+saasSuperAdminRouter.use(requireAuth, requirePlatformAdmin('super_admin', 'platform_admin'));
+
+saasSuperAdminRouter.get('/overview', async (_req, res, next) => {
+  try {
+    await ensurePlatformDefaults();
+    const now = new Date();
+    const soon = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+    const [
+      totalCustomers,
+      totalSubscriptions,
+      activeSubscriptions,
+      expiredSubscriptions,
+      pendingOrders,
+      paidOrders,
+      revenueAgg,
+      licensesIssued,
+      licenseTransfers,
+      expiringSoon,
+      pendingPayments,
+    ] = await Promise.all([
+      prisma.customer.count(),
+      prisma.saaSSubscription.count(),
+      prisma.saaSSubscription.count({ where: { status: 'active', expiresAt: { gt: now } } }),
+      prisma.saaSSubscription.count({ where: { OR: [{ status: 'expired' }, { status: 'active', expiresAt: { lte: now } }] } }),
+      prisma.saaSOrder.count({ where: { status: 'payment_pending' } }),
+      prisma.saaSOrder.count({ where: { status: 'paid' } }),
+      prisma.saaSOrder.aggregate({ where: { status: 'paid' }, _sum: { totalPaise: true } }),
+      prisma.license.count(),
+      prisma.licenseTransfer.count(),
+      prisma.saaSSubscription.findMany({
+        where: { status: 'active', expiresAt: { gt: now, lte: soon } },
+        include: { customer: true, plan: true },
+        orderBy: { expiresAt: 'asc' },
+        take: 10,
+      }),
+      prisma.saaSPayment.findMany({
+        where: { status: 'submitted' },
+        include: { order: { include: { customer: true, plan: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      }),
+    ]);
+
+    return res.json({
+      kpis: {
+        totalCustomers,
+        totalSubscriptions,
+        activeSubscriptions,
+        expiredSubscriptions,
+        pendingPayments: pendingOrders,
+        successfulPayments: paidOrders,
+        totalRevenuePaise: revenueAgg._sum.totalPaise ?? 0,
+        licensesIssued,
+        licenseTransfers,
+      },
+      expiringSoon,
+      pendingPayments,
+    });
+  } catch (e) { return next(e); }
+});
+
+// --- Products & Plans ---
+saasSuperAdminRouter.get('/plans', async (_req, res, next) => {
+  try {
+    await ensurePlatformDefaults();
+    const [products, plans] = await Promise.all([
+      prisma.product.findMany({ orderBy: { code: 'asc' } }),
+      prisma.subscriptionPlan.findMany({
+        include: { product: true, _count: { select: { subscriptions: true, orders: true } } },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+    ]);
+    return res.json({ products, plans });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/plans', async (req, res, next) => {
+  try {
+    const parsed = planInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check plan fields.', details: parsed.error.flatten(), requestId: res.locals.requestId });
+    const plan = await prisma.$transaction(async (tx) => {
+      const created = await tx.subscriptionPlan.create({
+        data: {
+          ...parsed.data,
+          features: parsed.data.features as Prisma.InputJsonValue,
+          limits: parsed.data.limits as Prisma.InputJsonValue,
+        },
+      });
+      await recordPlatformAudit(tx, {
+        actorId: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        action: 'plan.created',
+        entityType: 'subscription_plan',
+        entityId: created.id,
+        metadata: { code: created.code, pricePaise: created.pricePaise, durationDays: created.durationDays },
+        ipAddress: req.ip ?? null,
+      });
+      return created;
+    });
+    return res.status(201).json({ data: plan });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.patch('/plans/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = planInputSchema.partial().safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check plan update fields.', requestId: res.locals.requestId });
+    const data: Prisma.SubscriptionPlanUpdateInput = {};
+    if (parsed.data.name !== undefined) data.name = parsed.data.name;
+    if (parsed.data.description !== undefined) data.description = parsed.data.description;
+    if (parsed.data.billingCycle !== undefined) data.billingCycle = parsed.data.billingCycle;
+    if (parsed.data.durationDays !== undefined) data.durationDays = parsed.data.durationDays;
+    if (parsed.data.pricePaise !== undefined) data.pricePaise = parsed.data.pricePaise;
+    if (parsed.data.gstRateBps !== undefined) data.gstRateBps = parsed.data.gstRateBps;
+    if (parsed.data.maxActivations !== undefined) data.maxActivations = parsed.data.maxActivations;
+    if (parsed.data.features !== undefined) data.features = parsed.data.features as Prisma.InputJsonValue;
+    if (parsed.data.limits !== undefined) data.limits = parsed.data.limits as Prisma.InputJsonValue;
+    if (parsed.data.isPublic !== undefined) data.isPublic = parsed.data.isPublic;
+    if (parsed.data.isActive !== undefined) data.isActive = parsed.data.isActive;
+    if (parsed.data.sortOrder !== undefined) data.sortOrder = parsed.data.sortOrder;
+
+    const updated = await prisma.subscriptionPlan.update({ where: { id: id.data }, data });
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'plan.updated',
+      entityType: 'subscription_plan',
+      entityId: updated.id,
+      metadata: { code: updated.code, isActive: updated.isActive },
+      ipAddress: req.ip ?? null,
+    });
+    return res.json({ data: updated });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.delete('/plans/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid plan ID.', requestId: res.locals.requestId });
+    const usageCount = await prisma.saaSSubscription.count({ where: { planId: id.data } });
+    if (usageCount > 0) {
+      const disabled = await prisma.subscriptionPlan.update({ where: { id: id.data }, data: { isActive: false, isPublic: false } });
+      return res.json({ data: disabled, deactivatedInstead: true });
+    }
+    await prisma.subscriptionPlan.delete({ where: { id: id.data } });
+    return res.status(204).end();
+  } catch (e) { return next(e); }
+});
+
+// --- Coupons ---
+saasSuperAdminRouter.get('/coupons', async (_req, res, next) => {
+  try {
+    const coupons = await prisma.coupon.findMany({ orderBy: { createdAt: 'desc' } });
+    return res.json({ data: coupons });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/coupons', async (req, res, next) => {
+  try {
+    const parsed = couponInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check coupon details.', details: parsed.error.flatten(), requestId: res.locals.requestId });
+    const created = await prisma.coupon.create({
+      data: {
+        code: parsed.data.code,
+        discountType: parsed.data.discountType,
+        discountValue: parsed.data.discountValue,
+        maxRedemptions: parsed.data.maxRedemptions ?? null,
+        validFrom: parsed.data.validFrom ? new Date(parsed.data.validFrom) : null,
+        validUntil: parsed.data.validUntil ? new Date(parsed.data.validUntil) : null,
+        active: parsed.data.active,
+        applicablePlanIds: parsed.data.applicablePlanIds as Prisma.InputJsonValue,
+      },
+    });
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'coupon.created',
+      entityType: 'coupon',
+      entityId: created.id,
+      metadata: { code: created.code },
+      ipAddress: req.ip ?? null,
+    });
+    return res.status(201).json({ data: created });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.patch('/coupons/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = z.object({ active: z.boolean() }).safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid coupon update.', requestId: res.locals.requestId });
+    const updated = await prisma.coupon.update({ where: { id: id.data }, data: { active: parsed.data.active } });
+    return res.json({ data: updated });
+  } catch (e) { return next(e); }
+});
+
+// --- UPI & Bank Billing Config ---
+saasSuperAdminRouter.get('/billing-config', async (_req, res, next) => {
+  try {
+    await ensurePlatformDefaults();
+    const config = await prisma.billingPaymentConfig.findUnique({ where: { id: 'default' } });
+    return res.json({ data: config });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.put('/billing-config', async (req, res, next) => {
+  try {
+    const parsed = upiBillingConfigSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check UPI ID and billing fields.', details: parsed.error.flatten(), requestId: res.locals.requestId });
+    const updated = await prisma.billingPaymentConfig.upsert({
+      where: { id: 'default' },
+      create: { id: 'default', ...parsed.data },
+      update: parsed.data,
+    });
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'billing_config.updated',
+      entityType: 'billing_payment_config',
+      entityId: 'default',
+      metadata: { upiVpa: updated.upiVpa, whatsappSupportNumber: updated.whatsappSupportNumber },
+      ipAddress: req.ip ?? null,
+    });
+    return res.json({ data: updated });
+  } catch (e) { return next(e); }
+});
+
+// --- Customers ---
+saasSuperAdminRouter.get('/customers', async (req, res, next) => {
+  try {
+    const q = String(req.query.q ?? '').trim().slice(0, 100);
+    const customers = await prisma.customer.findMany({
+      where: q
+        ? {
+            OR: [
+              { companyOrSchoolName: { contains: q, mode: 'insensitive' } },
+              { whatsappNumber: { contains: q } },
+              { user: { email: { contains: q, mode: 'insensitive' } } },
+              { user: { name: { contains: q, mode: 'insensitive' } } },
+            ],
+          }
+        : {},
+      include: {
+        user: { select: { id: true, name: true, email: true, status: true } },
+        subscriptions: { include: { plan: true }, orderBy: { createdAt: 'desc' }, take: 3 },
+        _count: { select: { orders: true, licenses: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return res.json({ data: customers });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.patch('/customers/:id/status', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = z.object({ status: z.enum(['active', 'suspended']) }).safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid status.', requestId: res.locals.requestId });
+    const updated = await prisma.customer.update({ where: { id: id.data }, data: { status: parsed.data.status } });
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'customer.status_changed',
+      entityType: 'customer',
+      entityId: updated.id,
+      metadata: { status: updated.status },
+      ipAddress: req.ip ?? null,
+    });
+    return res.json({ data: updated });
+  } catch (e) { return next(e); }
+});
+
+// --- Orders & UPI Payment Verification ---
+saasSuperAdminRouter.get('/orders', async (req, res, next) => {
+  try {
+    const parsedStatus = z.enum(['created', 'payment_pending', 'paid', 'failed', 'refunded', 'cancelled']).safeParse(req.query.status);
+    const orders = await prisma.saaSOrder.findMany({
+      where: parsedStatus.success ? { status: parsedStatus.data } : {},
+      include: {
+        customer: { include: { user: { select: { name: true, email: true } } } },
+        plan: true,
+        payments: { orderBy: { createdAt: 'desc' } },
+        invoice: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+    });
+    return res.json({ data: orders });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/orders/:id/confirm-payment', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = adminConfirmPaymentSchema.safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Provide UTR/reference and confirmation reason.', requestId: res.locals.requestId });
+
+    const result = await confirmSaaSOrderPayment({
+      orderId: id.data,
+      utrOrReference: parsed.data.utrOrReference,
+      method: parsed.data.method,
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      reason: parsed.data.reason,
+      autoIssueIfInstallationPresent: parsed.data.autoIssueIfInstallationPresent,
+      ipAddress: req.ip ?? null,
+    });
+
+    if (!result.replay && result.customer) {
+      if (result.issuedLicense) {
+        void sendWhatsAppMessage({
+          toNumber: result.customer.whatsappNumber,
+          customerId: result.customer.id,
+          subscriptionId: result.subscription?.id ?? null,
+          templateName: 'akai_license_delivered',
+          body: `Payment confirmed for ${result.order.orderNumber}! Your license key for ${result.issuedLicense.installationId} (expires ${result.issuedLicense.expiresAt.toISOString().slice(0, 10)}):\n\n${result.issuedLicense.licenseKey}`,
+        }).catch(() => undefined);
+      } else {
+        void sendWhatsAppMessage({
+          toNumber: result.customer.whatsappNumber,
+          customerId: result.customer.id,
+          subscriptionId: result.subscription?.id ?? null,
+          templateName: 'akai_payment_confirmed',
+          body: `Payment confirmed for Order ${result.order.orderNumber} (${result.plan?.name ?? 'Subscription'})!\n\nPlease reply to this WhatsApp chat with your Installation ID (format: AKAI-INST-XXXX-XXXX-XXXX) to receive your signed license key.`,
+        }).catch(() => undefined);
+      }
+    }
+
+    return res.json({ data: result.order, invoice: result.invoice, issuedLicense: result.issuedLicense, replay: result.replay });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/orders/:id/refund', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = z.object({ reason: z.string().trim().min(3).max(240), revokeLicense: z.boolean().default(true) }).safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Provide a refund reason.', requestId: res.locals.requestId });
+
+    const order = await prisma.$transaction(async (tx) => {
+      const existing = await tx.saaSOrder.findUniqueOrThrow({ where: { id: id.data } });
+      if (existing.status !== 'paid') throw Object.assign(new Error('Only paid orders can be refunded.'), { status: 409, code: 'NOT_REFUNDABLE' });
+      const updated = await tx.saaSOrder.update({ where: { id: existing.id }, data: { status: 'refunded' } });
+      await tx.saaSPayment.updateMany({ where: { orderId: existing.id, status: 'verified' }, data: { status: 'refunded', notes: parsed.data.reason } });
+      if (existing.subscriptionId && parsed.data.revokeLicense) {
+        await tx.saaSSubscription.update({ where: { id: existing.subscriptionId }, data: { status: 'cancelled' } });
+        await tx.license.updateMany({
+          where: { subscriptionId: existing.subscriptionId, status: 'active' },
+          data: { status: 'revoked', revokedAt: new Date(), revokeReason: `Order refunded: ${parsed.data.reason}` },
+        });
+      }
+      await recordPlatformAudit(tx, {
+        actorId: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        action: 'saas.order_refunded',
+        entityType: 'saas_order',
+        entityId: existing.id,
+        metadata: { reason: parsed.data.reason, revokeLicense: parsed.data.revokeLicense },
+        ipAddress: req.ip ?? null,
+      });
+      return updated;
+    });
+    return res.json({ data: order });
+  } catch (e) { return next(e); }
+});
+
+// --- Licenses & Transfers ---
+saasSuperAdminRouter.get('/licenses', async (req, res, next) => {
+  try {
+    const q = String(req.query.q ?? '').trim().slice(0, 100);
+    const [licenses, transfers] = await Promise.all([
+      prisma.license.findMany({
+        where: q
+          ? {
+              OR: [
+                { installationId: { contains: q, mode: 'insensitive' } },
+                { licenseNumber: { contains: q, mode: 'insensitive' } },
+                { customer: { companyOrSchoolName: { contains: q, mode: 'insensitive' } } },
+                { customer: { whatsappNumber: { contains: q } } },
+              ],
+            }
+          : {},
+        include: {
+          customer: { include: { user: { select: { name: true, email: true } } } },
+          plan: true,
+          product: true,
+        },
+        orderBy: { issuedAt: 'desc' },
+        take: 150,
+      }),
+      prisma.licenseTransfer.findMany({
+        include: { customer: true, oldLicense: true, newLicense: true },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+    ]);
+    return res.json({ data: licenses, transfers });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/licenses/issue', async (req, res, next) => {
+  try {
+    const parsed = licenseIssueInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check license issue fields.', details: parsed.error.flatten(), requestId: res.locals.requestId });
+
+    const customer = await prisma.customer.findUnique({ where: { id: parsed.data.customerId } });
+    if (!customer) return res.status(404).json({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found.', requestId: res.locals.requestId });
+    const plan = await prisma.subscriptionPlan.findUnique({ where: { id: parsed.data.planId } });
+    if (!plan) return res.status(404).json({ code: 'PLAN_NOT_FOUND', message: 'Plan not found.', requestId: res.locals.requestId });
+
+    const license = await prisma.$transaction(async (tx) => {
+      let subId = parsed.data.subscriptionId;
+      if (!subId) {
+        const sub = await tx.saaSSubscription.create({
+          data: {
+            customerId: customer.id,
+            planId: plan.id,
+            productId: plan.productId,
+            status: 'awaiting_installation_id',
+          },
+        });
+        subId = sub.id;
+      }
+      return issueLicenseInTx(tx, {
+        customerId: customer.id,
+        subscriptionId: subId,
+        installationId: parsed.data.installationId,
+        planId: plan.id,
+        issueType: parsed.data.issueType,
+        issuedById: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        ...(parsed.data.customExpiresAt ? { customExpiresAt: new Date(parsed.data.customExpiresAt) } : {}),
+        reason: parsed.data.reason ?? 'Issued by Super Admin',
+        ipAddress: req.ip ?? null,
+      });
+    });
+
+    void sendWhatsAppMessage({
+      toNumber: customer.whatsappNumber,
+      customerId: customer.id,
+      subscriptionId: license.subscriptionId,
+      templateName: 'akai_license_delivered',
+      body: `Your license key for ${license.installationId} (${plan.name}, expires ${license.expiresAt.toISOString().slice(0, 10)}):\n\n${license.licenseKey}`,
+    }).catch(() => undefined);
+
+    return res.status(201).json({ data: license });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/licenses/transfer', async (req, res, next) => {
+  try {
+    const parsed = licenseTransferInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check deactivation code and new Installation ID.', details: parsed.error.flatten(), requestId: res.locals.requestId });
+
+    const result = await prisma.$transaction((tx) =>
+      executeLicenseTransferInTx(tx, {
+        deactivationCode: parsed.data.deactivationCode,
+        newInstallationId: parsed.data.newInstallationId,
+        policy: parsed.data.policy,
+        approvedById: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        requestedVia: 'admin',
+        ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
+        autoApprove: true,
+        ipAddress: req.ip ?? null,
+      }),
+    );
+
+    if (result.newLicense) {
+      const cust = await prisma.customer.findUnique({ where: { id: result.newLicense.customerId } });
+      if (cust) {
+        void sendWhatsAppMessage({
+          toNumber: cust.whatsappNumber,
+          customerId: cust.id,
+          subscriptionId: result.newLicense.subscriptionId,
+          templateName: 'akai_transfer_update',
+          body: `License transferred to ${result.newLicense.installationId} (expires ${result.newLicense.expiresAt.toISOString().slice(0, 10)}).\n\nReplacement Key:\n${result.newLicense.licenseKey}`,
+        }).catch(() => undefined);
+      }
+    }
+
+    return res.status(201).json({ data: result.transfer, newLicense: result.newLicense });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/licenses/transfers/:transferId/approve', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.transferId);
+    const body = z.object({ policy: transferPolicySchema.optional(), reason: z.string().trim().max(240).optional() }).safeParse(req.body ?? {});
+    if (!id.success || !body.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid transfer request.', requestId: res.locals.requestId });
+
+    const out = await prisma.$transaction(async (tx) => {
+      const transfer = await tx.licenseTransfer.findUniqueOrThrow({ where: { id: id.data }, include: { oldLicense: true, customer: true } });
+      if (transfer.status !== 'requested') throw Object.assign(new Error('Transfer is already processed.'), { status: 409, code: 'ALREADY_PROCESSED' });
+      if (transfer.oldLicense.status !== 'active') throw Object.assign(new Error('Original license is no longer active.'), { status: 409, code: 'LICENSE_NOT_ACTIVE' });
+
+      const policy = body.data.policy ?? transfer.policy;
+      const now = new Date();
+      const expiryMs = policy === 'keep_expiry'
+        ? transfer.oldLicense.expiresAt.getTime()
+        : now.getTime() + Math.max(0, transfer.oldLicense.expiresAt.getTime() - transfer.createdAt.getTime());
+      if (expiryMs <= now.getTime()) throw Object.assign(new Error('Original license has expired.'), { status: 422, code: 'TRANSFER_EXPIRED' });
+
+      await tx.license.update({ where: { id: transfer.oldLicenseId }, data: { status: 'transferred' } });
+      const newLicense = await issueLicenseInTx(tx, {
+        customerId: transfer.customerId,
+        subscriptionId: transfer.oldLicense.subscriptionId,
+        installationId: transfer.newInstallationId,
+        planId: transfer.oldLicense.planId,
+        issueType: 'transfer',
+        issuedById: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        customExpiresAt: new Date(expiryMs),
+        reason: body.data.reason ?? `Approved transfer ${transfer.id}`,
+        ipAddress: req.ip ?? null,
+      });
+
+      const updatedTransfer = await tx.licenseTransfer.update({
+        where: { id: transfer.id },
+        data: { status: 'completed', policy, newLicenseId: newLicense.id, approvedById: req.session.userId!, reason: body.data.reason ?? transfer.reason },
+      });
+      return { transfer: updatedTransfer, newLicense, customer: transfer.customer };
+    });
+
+    void sendWhatsAppMessage({
+      toNumber: out.customer.whatsappNumber,
+      customerId: out.customer.id,
+      subscriptionId: out.newLicense.subscriptionId,
+      templateName: 'akai_transfer_update',
+      body: `Your license transfer to ${out.newLicense.installationId} is approved! Replacement Key:\n\n${out.newLicense.licenseKey}`,
+    }).catch(() => undefined);
+
+    return res.json({ data: out.transfer, newLicense: out.newLicense });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/licenses/:id/revoke', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const body = z.object({ reason: z.string().trim().min(3).max(240) }).safeParse(req.body);
+    if (!id.success || !body.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Provide a revocation reason.', requestId: res.locals.requestId });
+
+    const license = await prisma.license.update({
+      where: { id: id.data },
+      data: { status: 'revoked', revokedAt: new Date(), revokeReason: body.data.reason },
+    });
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'license.revoked',
+      entityType: 'license',
+      entityId: license.id,
+      metadata: { licenseNumber: license.licenseNumber, reason: body.data.reason },
+      ipAddress: req.ip ?? null,
+    });
+    return res.json({ data: license });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/licenses/:id/renew', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const body = z.object({ planId: z.string().uuid().optional(), reason: z.string().trim().max(240).optional() }).safeParse(req.body ?? {});
+    if (!id.success || !body.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid renewal input.', requestId: res.locals.requestId });
+
+    const existing = await prisma.license.findUniqueOrThrow({ where: { id: id.data }, include: { customer: true } });
+    const license = await prisma.$transaction((tx) =>
+      issueLicenseInTx(tx, {
+        customerId: existing.customerId,
+        subscriptionId: existing.subscriptionId,
+        installationId: existing.installationId,
+        planId: body.data.planId ?? existing.planId,
+        issueType: 'renewal',
+        issuedById: req.session.userId!,
+        actorRole: req.session.platformRole ?? 'super_admin',
+        reason: body.data.reason ?? `Renewed from ${existing.licenseNumber}`,
+        ipAddress: req.ip ?? null,
+      }),
+    );
+    void sendWhatsAppMessage({
+      toNumber: existing.customer.whatsappNumber,
+      customerId: existing.customerId,
+      subscriptionId: license.subscriptionId,
+      templateName: 'akai_license_delivered',
+      body: `Your license ${existing.installationId} has been renewed until ${license.expiresAt.toISOString().slice(0, 10)}!\n\nNew License Key:\n${license.licenseKey}`,
+    }).catch(() => undefined);
+    return res.status(201).json({ data: license });
+  } catch (e) { return next(e); }
+});
+
+// --- WhatsApp Configuration, Templates, Messages & Sandbox Simulator ---
+saasSuperAdminRouter.get('/whatsapp/config', async (_req, res, next) => {
+  try {
+    await ensurePlatformDefaults();
+    const s = await prisma.whatsAppSettings.findUnique({ where: { id: 'default' } });
+    return res.json({
+      data: s
+        ? {
+            phoneNumberId: s.phoneNumberId,
+            wabaId: s.wabaId,
+            hasAccessToken: Boolean(s.encryptedAccessToken),
+            hasVerifyToken: Boolean(s.verifyTokenHash),
+            hasWebhookSecret: Boolean(s.webhookSecretEncrypted),
+            reminderDays: s.reminderDaysJson,
+            autoIssueOnInstallId: s.autoIssueOnInstallId,
+            supportNumber: s.supportNumber,
+            updatedAt: s.updatedAt,
+          }
+        : null,
+    });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.put('/whatsapp/config', async (req, res, next) => {
+  try {
+    const parsed = whatsappConfigInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check WhatsApp configuration fields.', details: parsed.error.flatten(), requestId: res.locals.requestId });
+
+    const data: Prisma.WhatsAppSettingsUpdateInput = {
+      phoneNumberId: parsed.data.phoneNumberId,
+      wabaId: parsed.data.wabaId,
+      reminderDaysJson: parsed.data.reminderDays as Prisma.InputJsonValue,
+      autoIssueOnInstallId: parsed.data.autoIssueOnInstallId,
+      supportNumber: parsed.data.supportNumber,
+    };
+    if (parsed.data.accessToken) data.encryptedAccessToken = encryptSecret(parsed.data.accessToken);
+    if (parsed.data.verifyToken) data.verifyTokenHash = createHash('sha256').update(parsed.data.verifyToken, 'utf8').digest('hex');
+    if (parsed.data.webhookSecret) data.webhookSecretEncrypted = encryptSecret(parsed.data.webhookSecret);
+
+    const updated = await prisma.whatsAppSettings.upsert({
+      where: { id: 'default' },
+      create: {
+        id: 'default',
+        phoneNumberId: parsed.data.phoneNumberId,
+        wabaId: parsed.data.wabaId,
+        encryptedAccessToken: parsed.data.accessToken ? encryptSecret(parsed.data.accessToken) : '',
+        verifyTokenHash: parsed.data.verifyToken ? createHash('sha256').update(parsed.data.verifyToken, 'utf8').digest('hex') : '',
+        webhookSecretEncrypted: parsed.data.webhookSecret ? encryptSecret(parsed.data.webhookSecret) : '',
+        reminderDaysJson: parsed.data.reminderDays as Prisma.InputJsonValue,
+        autoIssueOnInstallId: parsed.data.autoIssueOnInstallId,
+        supportNumber: parsed.data.supportNumber,
+      },
+      update: data,
+    });
+
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'whatsapp.config_updated',
+      entityType: 'whatsapp_settings',
+      entityId: 'default',
+      metadata: { phoneNumberId: updated.phoneNumberId, autoIssueOnInstallId: updated.autoIssueOnInstallId },
+      ipAddress: req.ip ?? null,
+    });
+    return res.json({ data: { phoneNumberId: updated.phoneNumberId, wabaId: updated.wabaId, autoIssueOnInstallId: updated.autoIssueOnInstallId, supportNumber: updated.supportNumber } });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.get('/whatsapp/templates', async (_req, res, next) => {
+  try {
+    await ensurePlatformDefaults();
+    const data = await prisma.whatsAppTemplate.findMany({ orderBy: { name: 'asc' } });
+    return res.json({ data });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/whatsapp/templates', async (req, res, next) => {
+  try {
+    const parsed = whatsappTemplateInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Check template fields.', requestId: res.locals.requestId });
+    const tpl = await prisma.whatsAppTemplate.upsert({
+      where: { name: parsed.data.name },
+      create: parsed.data,
+      update: parsed.data,
+    });
+    return res.status(201).json({ data: tpl });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.get('/whatsapp/messages', async (_req, res, next) => {
+  try {
+    const data = await prisma.whatsAppMessage.findMany({
+      include: { customer: { select: { id: true, companyOrSchoolName: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+    });
+    return res.json({ data });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/whatsapp/send', async (req, res, next) => {
+  try {
+    const parsed = whatsappManualSendSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Enter a valid recipient and message.', requestId: res.locals.requestId });
+    const msg = await sendWhatsAppMessage({
+      toNumber: parsed.data.toNumber,
+      customerId: parsed.data.customerId ?? null,
+      body: parsed.data.message,
+      templateName: parsed.data.templateName ?? null,
+    });
+    await recordPlatformAudit(prisma, {
+      actorId: req.session.userId!,
+      actorRole: req.session.platformRole ?? 'super_admin',
+      action: 'whatsapp.manual_sent',
+      entityType: 'whatsapp_message',
+      entityId: msg.id,
+      metadata: { to: msg.toOrFromNumber },
+      ipAddress: req.ip ?? null,
+    });
+    return res.status(201).json({ data: msg });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/whatsapp/simulate-inbound', async (req, res, next) => {
+  try {
+    const parsed = z.object({ fromNumber: whatsappPhoneSchema, text: z.string().trim().min(1).max(2000) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Provide fromNumber and text.', requestId: res.locals.requestId });
+    const result = await processInboundWhatsAppText({ fromNumber: parsed.data.fromNumber, text: parsed.data.text });
+    return res.json({ data: result });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/scheduler/run', async (_req, res, next) => {
+  try {
+    const summary = await runExpiryAndRetryPass();
+    return res.json({ data: summary });
+  } catch (e) { return next(e); }
+});
+
+// --- Reports & Audit Logs ---
+saasSuperAdminRouter.get('/reports', async (_req, res, next) => {
+  try {
+    const [planBreakdown, orderStatuses, licenseStatuses, auditLogs] = await Promise.all([
+      prisma.subscriptionPlan.findMany({
+        include: {
+          _count: { select: { subscriptions: true, orders: true, licenses: true } },
+        },
+        orderBy: { sortOrder: 'asc' },
+      }),
+      prisma.saaSOrder.groupBy({ by: ['status'], _count: { _all: true }, _sum: { totalPaise: true } }),
+      prisma.license.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.platformAuditLog.findMany({
+        include: { actor: { select: { id: true, name: true, email: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 150,
+      }),
+    ]);
+    return res.json({ planBreakdown, orderStatuses, licenseStatuses, auditLogs });
+  } catch (e) { return next(e); }
+});

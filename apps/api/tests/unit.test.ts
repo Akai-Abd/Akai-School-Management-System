@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { currencyAmountSchema } from '@akai/contracts';
+import {
+  calculateOrderTotals,
+  currencyAmountSchema,
+  installationIdSchema,
+  whatsappPhoneSchema,
+} from '@akai/contracts';
+import {
+  computeTransferExpiry,
+  encodeDeactivationProof,
+  getPublicLicenseKeys,
+  parseAndVerifyDeactivationProof,
+  signLicensePayload,
+  verifyLicenseKey,
+} from '../src/saas/license-crypto.js';
+import { buildUpiPaymentUri } from '../src/saas/upi-billing.js';
+import { verifyMetaWebhookSignature } from '../src/saas/whatsapp-service.js';
+import { createHmac } from 'node:crypto';
 import { parseTrustProxy } from '../src/lib/http.js';
 import { extractUpcomingEvents, schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
@@ -97,12 +113,16 @@ test('tab route helpers round-trip all tabs and normalize paths', () => {
   assert.equal(pathToTab('/overview'), 'Overview');
   assert.equal(pathToTab('/unknown-path'), 'Overview');
   assert.equal(tabToPath('Unknown'), '/');
+  assert.equal(pathToPublicPage('/'), 'landing');
+  assert.equal(pathToPublicPage('/pricing'), 'landing');
+  assert.equal(pathToPublicPage('/register'), 'register');
   assert.equal(pathToPublicPage('/guide/'), 'guide');
   assert.equal(pathToPublicPage('/FAQ'), 'faq');
   assert.equal(pathToPublicPage('/students'), 'login');
+  assert.equal(publicPageToPath('landing'), '/');
   assert.equal(publicPageToPath('guide'), '/guide');
   assert.equal(publicPageToPath('faq'), '/faq');
-  assert.equal(publicPageToPath('login'), '/');
+  assert.equal(publicPageToPath('login'), '/login');
 });
 
 test('demo seed covers students and all 10 workspace modules', () => {
@@ -148,4 +168,86 @@ test('formatCurrency formats INR, USD, and falls back for invalid codes', () => 
   assert.match(formatCurrency(12000, 'INR'), /12,000/);
   assert.match(formatCurrency(12.5, 'USD'), /\$12\.50/);
   assert.equal(formatCurrency(99, 'INVALID'), 'INVALID 99.00');
+});
+
+test('ECDSA P-256 license signing, tamper detection, deactivation proof, and transfer policies', () => {
+  const keys = getPublicLicenseKeys();
+  assert.equal(keys.algorithm, 'ECDSA-P256-SHA256');
+  assert.ok(keys.keys.length >= 1);
+
+  const now = new Date('2026-12-09T10:00:00.000Z');
+  const expiresAt = new Date('2027-01-09T10:00:00.000Z');
+  const signed = signLicensePayload({
+    licenseId: '11111111-1111-4111-8111-111111111111',
+    licenseNumber: 'LIC-202612-ABCDEF',
+    productCode: 'AKAI',
+    installationId: 'AKAI-INST-1234-ABCD-5678',
+    planCode: 'AKAI-MONTHLY',
+    planName: 'Starter Monthly',
+    maxActivations: 1,
+    features: ['WhatsApp delivery'],
+    issuedAt: now.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+  });
+
+  assert.ok(signed.licenseKey.startsWith('AKAI-LIC-'));
+  const verified = verifyLicenseKey(signed.licenseKey);
+  assert.equal(verified.valid, true);
+  if (verified.valid) {
+    assert.equal(verified.payload.installationId, 'AKAI-INST-1234-ABCD-5678');
+  }
+
+  // Tamper payload JSON (extend expiry) while keeping original ECDSA signature
+  const [prefixAndPayload, sigPart] = signed.licenseKey.split('.');
+  const decodedJson = Buffer.from(prefixAndPayload!.slice('AKAI-LIC-'.length), 'base64url').toString('utf8');
+  const extendedJson = decodedJson.replace('2027-01-09', '2099-01-09');
+  assert.notEqual(extendedJson, decodedJson);
+  const tampered = `AKAI-LIC-${Buffer.from(extendedJson, 'utf8').toString('base64url')}.${sigPart}`;
+  assert.equal(verifyLicenseKey(tampered).valid, false);
+
+  // Deactivation proof verification
+  const deactCode = encodeDeactivationProof({
+    type: 'deactivation',
+    oldInstallationId: 'AKAI-INST-1234-ABCD-5678',
+    oldLicenseKey: signed.licenseKey,
+    deactivatedAt: '2026-12-15T10:00:00.000Z',
+  });
+  const parsedDeact = parseAndVerifyDeactivationProof(deactCode);
+  assert.equal(parsedDeact.valid, true);
+
+  // Transfer expiry policies
+  const transferNow = new Date('2026-12-20T10:00:00.000Z');
+  const keepRes = computeTransferExpiry(expiresAt, 'keep_expiry', new Date('2026-12-15T10:00:00.000Z'), transferNow);
+  assert.equal(keepRes.ok, true);
+  if (keepRes.ok) assert.equal(keepRes.newExpiresAt.toISOString(), expiresAt.toISOString());
+
+  const resetRes = computeTransferExpiry(expiresAt, 'reset_from_transfer', new Date('2026-12-15T10:00:00.000Z'), transferNow);
+  assert.equal(resetRes.ok, true);
+  if (resetRes.ok) assert.ok(resetRes.newExpiresAt.getTime() > expiresAt.getTime());
+});
+
+test('SaaS contracts normalize WhatsApp phones, validate Installation IDs, compute GST/coupons, and build UPI URIs', () => {
+  assert.equal(whatsappPhoneSchema.parse('9876543210'), '+919876543210');
+  assert.equal(whatsappPhoneSchema.parse('+91 98765-43210'), '+919876543210');
+  assert.equal(whatsappPhoneSchema.safeParse('123').success, false);
+
+  assert.equal(installationIdSchema.parse('akai-inst-12ab-34cd-56ef'), 'AKAI-INST-12AB-34CD-56EF');
+  assert.equal(installationIdSchema.safeParse('INVALID-1234').success, false);
+
+  const totals = calculateOrderTotals(100_000, 1800, { discountType: 'percent', discountValue: 20 });
+  assert.deepEqual(totals, { subtotalPaise: 100_000, discountPaise: 20_000, taxablePaise: 80_000, gstPaise: 14_400, totalPaise: 94_400 });
+
+  const uri = buildUpiPaymentUri({ upiVpa: 'akai@okaxis', upiPayeeName: 'Akai Soft', amountPaise: 94_400, orderNumber: 'ORD-202612-001' });
+  assert.match(uri, /^upi:\/\/pay\?/);
+  assert.match(uri, /pa=akai%40okaxis/);
+  assert.match(uri, /am=944\.00/);
+});
+
+test('Meta WhatsApp webhook signature verification enforces exact HMAC-SHA256', () => {
+  const payload = Buffer.from('{"entry":[]}', 'utf8');
+  const secret = 'test-meta-app-secret';
+  const validSig = `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
+  assert.equal(verifyMetaWebhookSignature(payload, validSig, secret), true);
+  assert.equal(verifyMetaWebhookSignature(payload, 'sha256=deadbeef', secret), false);
+  assert.equal(verifyMetaWebhookSignature(payload, undefined, secret), false);
 });

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getCsrfToken } from '../lib/api';
 import { pathToPublicPage, publicPageToPath, type PublicPage } from '../lib/routes';
 import { LoginInfoPages } from './LoginInfoPages';
+import { PublicSite } from './PublicSite';
 
 function toSlug(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
@@ -56,7 +57,9 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
         ? 'User Guide & Roles — Akai'
         : publicPage === 'faq'
           ? 'FAQ — Akai'
-          : 'Akai — School management';
+          : publicPage === 'landing' || publicPage === 'register'
+            ? 'Akai — WhatsApp-Powered SaaS & License Platform'
+            : 'Sign in — Akai';
   }, [publicPage]);
 
   useEffect(() => {
@@ -193,6 +196,18 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
           ? 'Choose a new password'
           : 'Sign in to Akai';
 
+  if ((publicPage === 'landing' || publicPage === 'register') && resetMode !== 'setup' && !initialToken) {
+    return (
+      <PublicSite
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        initialMode={publicPage}
+        onNavigatePage={navigatePublic}
+        onAuthSuccess={() => window.location.assign('/portal')}
+      />
+    );
+  }
+
   return (
     <div className="login-shell">
       <button
@@ -204,7 +219,7 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
         <i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} />
         <span>{theme === 'light' ? 'Dark' : 'Light'} mode</span>
       </button>
-      {publicPage !== 'login' ? (
+      {publicPage === 'guide' || publicPage === 'faq' ? (
         <LoginInfoPages
           page={publicPage}
           backLabel={setupRequired ? 'Back to setup' : 'Back to sign in'}
@@ -318,6 +333,8 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
         <div className="login-foot">
           <div>Secure access for your school community</div>
           <div className="login-doc-links">
+            <button type="button" onClick={() => navigatePublic('landing')}>Website</button>
+            <span aria-hidden="true">·</span>
             <button type="button" onClick={() => navigatePublic('guide')}>User Guide &amp; Roles</button>
             <span aria-hidden="true">·</span>
             <button type="button" onClick={() => navigatePublic('faq')}>FAQ</button>

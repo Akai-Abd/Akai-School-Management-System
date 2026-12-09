@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import './workspaces.css';
+import './saas.css';
 import { apiGet, setCsrfToken, writeApi } from './lib/api';
 import { seedAllDemoData } from './lib/demo-data';
 import { formatCurrency } from './lib/format';
 import { pathToTab, tabToPath } from './lib/routes';
 import { AcademicsPage } from './pages/AcademicsPage';
 import { AttendancePage } from './pages/AttendancePage';
+import { CustomerPortal } from './pages/CustomerPortal';
 import { FeesPage } from './pages/FeesPage';
 import { HelpPage } from './pages/HelpPage';
 import { ImportExportPage } from './pages/ImportExportPage';
@@ -237,6 +239,20 @@ export default function App() {
     );
   }
   if (!me) return <LoginPage theme={theme} onToggleTheme={toggleTheme} />;
+  if (!me.activeSchoolId && (me.platformRole === 'customer' || me.customer)) {
+    return <CustomerPortal theme={theme} onToggleTheme={toggleTheme} onLogout={() => void logout()} />;
+  }
+  if (!me.activeSchoolId && (me.platformRole === 'super_admin' || me.platformRole === 'platform_admin')) {
+    return (
+      <div className="login-shell">
+        <div className="login-card text-center">
+          <h1 className="h5 fw-bold mb-2">Super Admin SaaS Session Active</h1>
+          <p className="small text-secondary mb-3">Open the separate Super Admin SaaS console subdomain/build to manage plans, UPI billing, WhatsApp, and licenses.</p>
+          <button className="btn btn-light btn-sm" onClick={() => void logout()}>Sign out</button>
+        </div>
+      </div>
+    );
+  }
 
   const school = me.schools.find((item) => item.id === me.activeSchoolId);
   const canSwitchSchool = me.schools.length > 1;

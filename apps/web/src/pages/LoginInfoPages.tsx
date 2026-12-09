@@ -78,7 +78,7 @@ export function LoginInfoPages({
   backLabel,
   onNavigate,
 }: {
-  page: Exclude<PublicPage, 'login'>;
+  page: 'guide' | 'faq';
   backLabel: string;
   onNavigate: (target: PublicPage) => void;
 }) {

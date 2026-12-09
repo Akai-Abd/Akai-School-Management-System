@@ -28,6 +28,7 @@ enum RoleCode {
   driver
   parent
   student
+  customer
 }
 enum StudentStatus {
   active
@@ -89,6 +90,7 @@ model School {
   sequences      DocumentSequence[]
   credits        StudentCredit[]
   moduleRecords  SchoolModuleRecord[]
+  linkedCustomers Customer[]
 }
 
 model User {
@@ -97,6 +99,7 @@ model User {
   name         String             @db.VarChar(160)
   passwordHash String             @db.VarChar(255)
   status       UserStatus         @default(active)
+  platformRole RoleCode?
   createdAt    DateTime           @default(now()) @db.Timestamptz(6)
   updatedAt    DateTime           @updatedAt @db.Timestamptz(6)
   authVersion  Int                @default(0)
@@ -104,6 +107,11 @@ model User {
   auditLogs    AuditLog[]          @relation("AuditActor")
   moduleRecords SchoolModuleRecord[]
   passwordResetTokens PasswordResetToken[]
+  customerProfile Customer?
+  verifiedPayments SaaSPayment[]   @relation("PaymentVerifier")
+  issuedLicenses License[]         @relation("LicenseIssuer")
+  approvedTransfers LicenseTransfer[] @relation("TransferApprover")
+  platformAuditLogs PlatformAuditLog[] @relation("PlatformAuditActor")
 }
 
 model PasswordResetToken {
@@ -326,4 +334,424 @@ model SchoolModuleRecord {
   school      School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
   @@index([schoolId, module, updatedAt])
+}
+
+// --- SaaS Subscription, Direct UPI & WhatsApp Licensing Models ---
+
+enum BillingCycle {
+  monthly
+  quarterly
+  half_yearly
+  yearly
+  custom
+}
+
+enum DiscountType {
+  percent
+  flat
+}
+
+enum CustomerStatus {
+  active
+  suspended
+}
+
+enum SaaSSubscriptionStatus {
+  pending_payment
+  awaiting_installation_id
+  active
+  past_due
+  expired
+  suspended
+  cancelled
+}
+
+enum SaaSOrderType {
+  new
+  renewal
+  upgrade
+  downgrade
+}
+
+enum SaaSOrderStatus {
+  created
+  payment_pending
+  paid
+  failed
+  refunded
+  cancelled
+}
+
+enum SaaSPaymentStatus {
+  submitted
+  verified
+  rejected
+  refunded
+}
+
+enum LicenseStatus {
+  active
+  transferred
+  revoked
+  expired
+  superseded
+}
+
+enum LicenseIssueType {
+  initial
+  renewal
+  transfer
+  replacement
+  manual
+}
+
+enum TransferPolicy {
+  keep_expiry
+  reset_from_transfer
+}
+
+enum TransferStatus {
+  requested
+  approved
+  completed
+  rejected
+}
+
+enum WhatsAppDirection {
+  outbound
+  inbound
+}
+
+enum WhatsAppMessageStatus {
+  queued
+  sent
+  delivered
+  read
+  failed
+}
+
+model Product {
+  id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code          String             @unique @db.VarChar(24)
+  name          String             @db.VarChar(120)
+  description   String             @default("") @db.VarChar(400)
+  installPrefix String             @default("AKAI-INST") @db.VarChar(24)
+  active        Boolean            @default(true)
+  createdAt     DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @db.Timestamptz(6)
+  plans         SubscriptionPlan[]
+  subscriptions SaaSSubscription[]
+  licenses      License[]
+}
+
+model SubscriptionPlan {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId      String             @db.Uuid
+  code           String             @unique @db.VarChar(40)
+  name           String             @db.VarChar(120)
+  description    String             @default("") @db.VarChar(500)
+  billingCycle   BillingCycle
+  durationDays   Int
+  pricePaise     Int
+  currency       String             @default("INR") @db.Char(3)
+  gstRateBps     Int                @default(1800)
+  maxActivations Int                @default(1)
+  features       Json               @default("[]")
+  limits         Json               @default("{}")
+  isPublic       Boolean            @default(true)
+  isActive       Boolean            @default(true)
+  sortOrder      Int                @default(0)
+  createdAt      DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime           @updatedAt @db.Timestamptz(6)
+  product        Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  subscriptions  SaaSSubscription[]
+  orders         SaaSOrder[]
+  licenses       License[]
+  @@index([productId, isActive, isPublic, sortOrder])
+}
+
+model Coupon {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code              String       @unique @db.VarChar(40)
+  discountType      DiscountType
+  discountValue     Int
+  maxRedemptions    Int?
+  redeemedCount     Int          @default(0)
+  validFrom         DateTime?    @db.Timestamptz(6)
+  validUntil        DateTime?    @db.Timestamptz(6)
+  active            Boolean      @default(true)
+  applicablePlanIds Json         @default("[]")
+  createdAt         DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(6)
+  orders            SaaSOrder[]
+}
+
+model Customer {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String             @unique @db.Uuid
+  companyOrSchoolName String             @db.VarChar(160)
+  whatsappNumber      String             @unique @db.VarChar(24)
+  gstin               String?            @db.VarChar(20)
+  billingAddress      String?            @db.VarChar(400)
+  linkedSchoolId      String?            @db.Uuid
+  status              CustomerStatus     @default(active)
+  createdAt           DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime           @updatedAt @db.Timestamptz(6)
+  user                User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  linkedSchool        School?            @relation(fields: [linkedSchoolId], references: [id], onDelete: SetNull)
+  subscriptions       SaaSSubscription[]
+  orders              SaaSOrder[]
+  invoices            SaaSInvoice[]
+  licenses            License[]
+  transfers           LicenseTransfer[]
+  whatsappMessages    WhatsAppMessage[]
+  @@index([status, createdAt])
+}
+
+model BillingPaymentConfig {
+  id                    String   @id @default("default") @db.VarChar(32)
+  upiVpa                String   @db.VarChar(120)
+  upiPayeeName          String   @db.VarChar(120)
+  bankName              String   @default("") @db.VarChar(120)
+  accountName           String   @default("") @db.VarChar(120)
+  accountNumber         String   @default("") @db.VarChar(40)
+  ifscCode              String   @default("") @db.VarChar(20)
+  paymentNote           String   @default("") @db.VarChar(240)
+  whatsappSupportNumber String   @db.VarChar(24)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model SaaSSubscription {
+  id                String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId        String                 @db.Uuid
+  planId            String                 @db.Uuid
+  productId         String                 @db.Uuid
+  status            SaaSSubscriptionStatus @default(pending_payment)
+  pendingInstallId  String?                @db.VarChar(40)
+  startsAt          DateTime?              @db.Timestamptz(6)
+  expiresAt         DateTime?              @db.Timestamptz(6)
+  autoRenew         Boolean                @default(false)
+  lastReminderStage String                 @default("none") @db.VarChar(16)
+  createdAt         DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime               @updatedAt @db.Timestamptz(6)
+  customer          Customer               @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  plan              SubscriptionPlan       @relation(fields: [planId], references: [id], onDelete: Restrict)
+  product           Product                @relation(fields: [productId], references: [id], onDelete: Restrict)
+  orders            SaaSOrder[]
+  licenses          License[]
+  whatsappMessages  WhatsAppMessage[]
+  @@index([customerId, status])
+  @@index([status, expiresAt])
+}
+
+model SaaSOrder {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderNumber    String           @unique @db.VarChar(40)
+  customerId     String           @db.Uuid
+  subscriptionId String?          @db.Uuid
+  planId         String           @db.Uuid
+  couponId       String?          @db.Uuid
+  orderType      SaaSOrderType    @default(new)
+  subtotalPaise  Int
+  discountPaise  Int              @default(0)
+  gstPaise       Int              @default(0)
+  totalPaise     Int
+  currency       String           @default("INR") @db.Char(3)
+  status         SaaSOrderStatus  @default(payment_pending)
+  whatsappNumber String           @db.VarChar(24)
+  idempotencyKey String           @unique @db.VarChar(100)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(6)
+  customer       Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscription   SaaSSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  plan           SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  coupon         Coupon?          @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  payments       SaaSPayment[]
+  invoice        SaaSInvoice?
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+}
+
+model SaaSPayment {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId        String            @db.Uuid
+  provider       String            @default("upi_direct") @db.VarChar(32)
+  method         String            @default("upi") @db.VarChar(32)
+  amountPaise    Int
+  status         SaaSPaymentStatus @default(submitted)
+  utrOrReference String            @db.VarChar(80)
+  payerUpiId     String?           @db.VarChar(120)
+  notes          String?           @db.VarChar(240)
+  verifiedById   String?           @db.Uuid
+  verifiedAt     DateTime?         @db.Timestamptz(6)
+  createdAt      DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @db.Timestamptz(6)
+  order          SaaSOrder         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  verifiedBy     User?             @relation("PaymentVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  @@index([orderId, status])
+  @@index([utrOrReference])
+}
+
+model SaaSInvoice {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoiceNumber String   @unique @db.VarChar(40)
+  orderId       String   @unique @db.Uuid
+  customerId    String   @db.Uuid
+  subtotalPaise Int
+  discountPaise Int
+  gstPaise      Int
+  totalPaise    Int
+  issuedAt      DateTime @default(now()) @db.Timestamptz(6)
+  metadata      Json     @default("{}")
+  order         SaaSOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  @@index([customerId, issuedAt])
+}
+
+model License {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  licenseNumber  String              @unique @db.VarChar(40)
+  customerId     String              @db.Uuid
+  subscriptionId String              @db.Uuid
+  productId      String              @db.Uuid
+  planId         String              @db.Uuid
+  installationId String              @db.VarChar(40)
+  keyId          String              @db.VarChar(24)
+  nonce          String              @unique @db.VarChar(64)
+  payloadJson    Json
+  signature      String              @db.Text
+  licenseKey     String              @db.Text
+  licenseKeyHash String              @unique @db.Char(64)
+  issuedAt       DateTime            @default(now()) @db.Timestamptz(6)
+  expiresAt      DateTime            @db.Timestamptz(6)
+  status         LicenseStatus       @default(active)
+  issueType      LicenseIssueType    @default(initial)
+  maxActivations Int                 @default(1)
+  revokedAt      DateTime?           @db.Timestamptz(6)
+  revokeReason   String?             @db.VarChar(240)
+  issuedById     String?             @db.Uuid
+  customer       Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscription   SaaSSubscription    @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  product        Product             @relation(fields: [productId], references: [id], onDelete: Restrict)
+  plan           SubscriptionPlan    @relation(fields: [planId], references: [id], onDelete: Restrict)
+  issuedBy       User?               @relation("LicenseIssuer", fields: [issuedById], references: [id], onDelete: SetNull)
+  activations    LicenseActivation[]
+  transfersOut   LicenseTransfer[]   @relation("TransferOldLicense")
+  transfersIn    LicenseTransfer[]   @relation("TransferNewLicense")
+  @@index([installationId, status])
+  @@index([customerId, issuedAt])
+}
+
+model LicenseActivation {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  licenseId            String    @db.Uuid
+  installationId       String    @db.VarChar(40)
+  appVersion           String?   @db.VarChar(40)
+  machineLabel         String?   @db.VarChar(120)
+  ipAddress            String?   @db.VarChar(64)
+  activatedAt          DateTime  @default(now()) @db.Timestamptz(6)
+  lastSeenAt           DateTime  @default(now()) @db.Timestamptz(6)
+  deactivatedAt        DateTime? @db.Timestamptz(6)
+  deactivationCodeHash String?   @unique @db.Char(64)
+  license              License   @relation(fields: [licenseId], references: [id], onDelete: Restrict)
+  @@index([licenseId, deactivatedAt])
+}
+
+model LicenseTransfer {
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId           String         @db.Uuid
+  oldLicenseId         String         @db.Uuid
+  newLicenseId         String?        @db.Uuid
+  oldInstallationId    String         @db.VarChar(40)
+  newInstallationId    String         @db.VarChar(40)
+  deactivationCodeHash String         @unique @db.Char(64)
+  policy               TransferPolicy @default(keep_expiry)
+  status               TransferStatus @default(requested)
+  requestedVia         String         @default("portal") @db.VarChar(24)
+  approvedById         String?        @db.Uuid
+  reason               String?        @db.VarChar(240)
+  createdAt            DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @db.Timestamptz(6)
+  customer             Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  oldLicense           License        @relation("TransferOldLicense", fields: [oldLicenseId], references: [id], onDelete: Restrict)
+  newLicense           License?       @relation("TransferNewLicense", fields: [newLicenseId], references: [id], onDelete: SetNull)
+  approvedBy           User?          @relation("TransferApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  @@index([customerId, status])
+}
+
+model WhatsAppSettings {
+  id                    String   @id @default("default") @db.VarChar(32)
+  phoneNumberId         String   @default("") @db.VarChar(80)
+  wabaId                String   @default("") @db.VarChar(80)
+  encryptedAccessToken  String   @default("") @db.Text
+  verifyTokenHash       String   @default("") @db.Char(64)
+  webhookSecretEncrypted String  @default("") @db.Text
+  reminderDaysJson      Json     @default("[7,3,1]")
+  autoIssueOnInstallId  Boolean  @default(true)
+  supportNumber         String   @default("+919000000000") @db.VarChar(24)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model WhatsAppTemplate {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String   @unique @db.VarChar(120)
+  category        String   @default("utility") @db.VarChar(24)
+  language        String   @default("en") @db.VarChar(16)
+  bodyPreview     String   @db.VarChar(1024)
+  metaStatus      String   @default("approved") @db.VarChar(24)
+  workflowEvent   String   @default("custom") @db.VarChar(40)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model WhatsAppMessage {
+  id             String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId     String?               @db.Uuid
+  subscriptionId String?               @db.Uuid
+  direction      WhatsAppDirection
+  waMessageId    String?               @unique @db.VarChar(120)
+  toOrFromNumber String                @db.VarChar(24)
+  messageType    String                @default("text") @db.VarChar(24)
+  templateName   String?               @db.VarChar(120)
+  body           String                @db.Text
+  payload        Json                  @default("{}")
+  status         WhatsAppMessageStatus @default(queued)
+  errorCode      String?               @db.VarChar(40)
+  errorMessage   String?               @db.VarChar(400)
+  retryCount     Int                   @default(0)
+  createdAt      DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime              @updatedAt @db.Timestamptz(6)
+  customer       Customer?             @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  subscription   SaaSSubscription?     @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  @@index([toOrFromNumber, createdAt])
+  @@index([status, createdAt])
+}
+
+model BackgroundJob {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind      String   @db.VarChar(40)
+  dedupeKey String?  @unique @db.VarChar(160)
+  payload   Json     @default("{}")
+  status    String   @default("pending") @db.VarChar(24)
+  runAt     DateTime @default(now()) @db.Timestamptz(6)
+  attempts  Int      @default(0)
+  lastError String?  @db.VarChar(400)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  @@index([status, runAt])
+}
+
+model PlatformAuditLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId    String?  @db.Uuid
+  actorRole  String   @default("system") @db.VarChar(40)
+  action     String   @db.VarChar(120)
+  entityType String   @db.VarChar(80)
+  entityId   String   @db.VarChar(80)
+  metadata   Json     @default("{}")
+  ipAddress  String?  @db.VarChar(64)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  actor      User?    @relation("PlatformAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([createdAt])
+  @@index([entityType, entityId])
 }

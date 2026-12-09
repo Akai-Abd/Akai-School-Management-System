@@ -21,6 +21,10 @@ import { schoolRouter } from './routes/school.js';
 import { feesRouter } from './routes/fees.js';
 import { academicsRouter } from './routes/academics.js';
 import { workspacesRouter } from './routes/workspaces.js';
+import { saasPublicRouter } from './routes/saas-public.js';
+import { saasLicensesRouter } from './routes/saas-licenses.js';
+import { saasCustomerRouter } from './routes/saas-customer.js';
+import { saasSuperAdminRouter } from './routes/saas-super-admin.js';
 import './types.js';
 
 function tokensMatch(supplied: string | undefined, expected: string | undefined): boolean {
@@ -33,7 +37,10 @@ function tokensMatch(supplied: string | undefined, expected: string | undefined)
 export function createApp(redisClient?: Redis) {
   const logger = pino({
     level: env.NODE_ENV === 'development' ? 'debug' : 'info',
-    redact: { paths: ['req.headers.cookie', 'req.headers.authorization', 'req.body.password', 'res.headers["set-cookie"]'], censor: '[REDACTED]' },
+    redact: {
+      paths: ['req.headers.cookie', 'req.headers.authorization', 'req.body.password', 'req.body.accessToken', 'req.body.webhookSecret', 'res.headers["set-cookie"]'],
+      censor: '[REDACTED]',
+    },
   });
   const redis = redisClient ?? new Redis(env.REDIS_URL, { maxRetriesPerRequest: null, enableReadyCheck: true });
   if (!redisClient) redis.on('error', (error) => logger.error({ err: error }, 'Redis client error'));
@@ -72,6 +79,8 @@ export function createApp(redisClient?: Redis) {
   const apiRouter = express.Router();
   apiRouter.use(createHealthRouter(() => redis.status === 'ready'));
   apiRouter.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false }));
+  // Preserve raw Buffer for Meta WhatsApp HMAC webhook verification before JSON parsing.
+  apiRouter.use('/public/webhooks/whatsapp', express.raw({ type: 'application/json', limit: '1mb' }));
   apiRouter.use(express.json({ limit: '1mb', strict: true }));
   apiRouter.use(session({
     name: 'akai.sid',
@@ -96,6 +105,8 @@ export function createApp(redisClient?: Redis) {
   });
   apiRouter.use((req, res, next) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+    // External machine-to-machine endpoints verify cryptographic signatures instead of browser CSRF cookies.
+    if (req.path === '/public/webhooks/whatsapp' || req.path.startsWith('/licenses/')) return next();
     const origin = req.get('Origin');
     const token = req.get('X-CSRF-Token');
     if (!origin || !corsOrigins.has(origin) || !tokensMatch(token, req.session.csrfToken)) {
@@ -104,6 +115,10 @@ export function createApp(redisClient?: Redis) {
     return next();
   });
   apiRouter.use('/auth', sessionRouter);
+  apiRouter.use('/public', saasPublicRouter);
+  apiRouter.use('/licenses', saasLicensesRouter);
+  apiRouter.use('/customer', saasCustomerRouter);
+  apiRouter.use('/super-admin', saasSuperAdminRouter);
   apiRouter.use('/students', studentsRouter);
   apiRouter.use('/attendance', attendanceRouter);
   apiRouter.use('/school', schoolRouter);

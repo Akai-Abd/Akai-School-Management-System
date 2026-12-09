@@ -1,0 +1,940 @@
+import { useCallback, useEffect, useState } from 'react';
+import { apiGet, formatInr, writeApi } from '../lib/api';
+
+export interface OverviewData {
+  kpis: {
+    totalCustomers: number;
+    totalSubscriptions: number;
+    activeSubscriptions: number;
+    expiredSubscriptions: number;
+    pendingPayments: number;
+    successfulPayments: number;
+    totalRevenuePaise: number;
+    licensesIssued: number;
+    licenseTransfers: number;
+  };
+  expiringSoon: Array<{ id: string; expiresAt: string; customer: { companyOrSchoolName: string; whatsappNumber: string }; plan: { name: string } }>;
+  pendingPayments: Array<{ id: string; orderId: string; utrOrReference: string; amountPaise: number; createdAt: string; order: { orderNumber: string; customer: { companyOrSchoolName: string }; plan: { name: string } } }>;
+}
+
+export function OverviewSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [data, setData] = useState<OverviewData | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    apiGet<OverviewData>('/api/v1/super-admin/overview')
+      .then(setData)
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function runScheduler() {
+    setBusy(true);
+    try {
+      const res = await writeApi<{ data: { remindersSent: number; expiredCount: number; jobsRetried: number } }>('/api/v1/super-admin/scheduler/run', {});
+      onToast(`Scheduler complete: ${res.data.remindersSent} reminders sent, ${res.data.expiredCount} expired, ${res.data.jobsRetried} retried.`);
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Scheduler failed.', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!data) return <div className="card-panel">Loading platform metrics…</div>;
+  const { kpis } = data;
+
+  return (
+    <>
+      <div className="panel-head mb-3">
+        <div>
+          <h2>Platform Overview</h2>
+          <p>Real-time subscription, UPI verification, and ECDSA license metrics.</p>
+        </div>
+        <button className="btn btn-outline-primary btn-sm" disabled={busy} onClick={() => void runScheduler()}>
+          <i className="bi bi-clock-history me-1" /> {busy ? 'Running…' : 'Run Expiry & Reminder Check'}
+        </button>
+      </div>
+      <div className="kpi-grid">
+        <div className="kpi-card"><div className="kpi-label">Total Revenue</div><div className="kpi-value">{formatInr(kpis.totalRevenuePaise)}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Total Customers</div><div className="kpi-value">{kpis.totalCustomers}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Active Subscriptions</div><div className="kpi-value">{kpis.activeSubscriptions} <small className="fs-6 text-secondary">/ {kpis.totalSubscriptions}</small></div></div>
+        <div className="kpi-card"><div className="kpi-label">Expired Subscriptions</div><div className="kpi-value">{kpis.expiredSubscriptions}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Pending Payments</div><div className="kpi-value">{kpis.pendingPayments}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Successful Payments</div><div className="kpi-value">{kpis.successfulPayments}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Licenses Issued</div><div className="kpi-value">{kpis.licensesIssued}</div></div>
+        <div className="kpi-card"><div className="kpi-label">License Transfers</div><div className="kpi-value">{kpis.licenseTransfers}</div></div>
+      </div>
+
+      <div className="grid-2">
+        <div className="card-panel">
+          <div className="panel-head"><h2>Pending UTR Submissions</h2></div>
+          <div className="table-responsive">
+            <table className="table table-sm">
+              <thead><tr><th>Order</th><th>Customer</th><th>UTR</th><th>Amount</th></tr></thead>
+              <tbody>
+                {data.pendingPayments.map((p) => (
+                  <tr key={p.id}>
+                    <td className="mono">{p.order.orderNumber}</td>
+                    <td>{p.order.customer.companyOrSchoolName}</td>
+                    <td className="mono">{p.utrOrReference}</td>
+                    <td>{formatInr(p.amountPaise)}</td>
+                  </tr>
+                ))}
+                {!data.pendingPayments.length && <tr><td colSpan={4} className="text-secondary text-center py-3">No unverified UTR submissions.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="card-panel">
+          <div className="panel-head"><h2>Expiring Within 14 Days</h2></div>
+          <div className="table-responsive">
+            <table className="table table-sm">
+              <thead><tr><th>Customer</th><th>Plan</th><th>WhatsApp</th><th>Expires</th></tr></thead>
+              <tbody>
+                {data.expiringSoon.map((s) => (
+                  <tr key={s.id}>
+                    <td>{s.customer.companyOrSchoolName}</td>
+                    <td>{s.plan.name}</td>
+                    <td className="mono">{s.customer.whatsappNumber}</td>
+                    <td>{s.expiresAt.slice(0, 10)}</td>
+                  </tr>
+                ))}
+                {!data.expiringSoon.length && <tr><td colSpan={4} className="text-secondary text-center py-3">No upcoming expiries in the next 14 days.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [q, setQ] = useState('');
+  const [rows, setRows] = useState<Array<{
+    id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; status: 'active' | 'suspended';
+    user: { name: string; email: string };
+    _count: { orders: number; licenses: number };
+    subscriptions: Array<{ status: string; expiresAt: string | null; plan: { name: string } }>;
+  }>>([]);
+
+  const load = useCallback(() => {
+    apiGet<{ data: typeof rows }>(`/api/v1/super-admin/customers?q=${encodeURIComponent(q)}`)
+      .then((res) => setRows(res.data || []))
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [q, onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function toggleStatus(id: string, current: 'active' | 'suspended') {
+    const next = current === 'active' ? 'suspended' : 'active';
+    try {
+      await writeApi(`/api/v1/super-admin/customers/${id}/status`, { status: next }, 'PATCH');
+      onToast(`Customer marked ${next}.`);
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Update failed.', 'danger');
+    }
+  }
+
+  return (
+    <div className="card-panel">
+      <div className="panel-head">
+        <div><h2>Customers</h2><p>Search registered buyers, WhatsApp numbers, and subscription status.</p></div>
+        <input className="form-control form-control-sm" style={{ width: 280 }} placeholder="Search name, company, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="table-responsive">
+        <table className="table align-middle">
+          <thead><tr><th>Company / Owner</th><th>WhatsApp</th><th>Current Plan</th><th>Orders / Licenses</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            {rows.map((c) => {
+              const sub = c.subscriptions[0];
+              return (
+                <tr key={c.id}>
+                  <td><b>{c.companyOrSchoolName}</b><div className="small text-secondary">{c.user.name} · {c.user.email}</div></td>
+                  <td className="mono">{c.whatsappNumber}</td>
+                  <td>{sub ? `${sub.plan.name} (${sub.status.replace(/_/g, ' ')})` : 'No subscription'}</td>
+                  <td>{c._count.orders} orders · {c._count.licenses} keys</td>
+                  <td><span className={`badge-pill ${c.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{c.status}</span></td>
+                  <td>
+                    <button className="btn btn-sm btn-outline-secondary" onClick={() => void toggleStatus(c.id, c.status)}>
+                      {c.status === 'active' ? 'Suspend' : 'Activate'}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+            {!rows.length && <tr><td colSpan={6} className="text-center text-secondary py-4">No matching customers.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function PlansCouponsSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [products, setProducts] = useState<Array<{ id: string; code: string; name: string }>>([]);
+  const [plans, setPlans] = useState<Array<{
+    id: string; productId: string; code: string; name: string; description: string; billingCycle: string;
+    durationDays: number; pricePaise: number; gstRateBps: number; maxActivations: number; features: string[];
+    isPublic: boolean; isActive: boolean; _count?: { subscriptions: number };
+  }>>([]);
+  const [coupons, setCoupons] = useState<Array<{ id: string; code: string; discountType: string; discountValue: number; redeemedCount: number; maxRedemptions: number | null; active: boolean }>>([]);
+  const [showPlanModal, setShowPlanModal] = useState(false);
+  const [showCouponModal, setShowCouponModal] = useState(false);
+
+  const load = useCallback(() => {
+    Promise.all([
+      apiGet<{ products: typeof products; plans: typeof plans }>('/api/v1/super-admin/plans'),
+      apiGet<{ data: typeof coupons }>('/api/v1/super-admin/coupons'),
+    ])
+      .then(([p, c]) => {
+        setProducts(p.products || []);
+        setPlans(p.plans || []);
+        setCoupons(c.data || []);
+      })
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function createPlan(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const features = String(f.get('features') ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+    try {
+      await writeApi('/api/v1/super-admin/plans', {
+        productId: f.get('productId'),
+        code: String(f.get('code')).toUpperCase(),
+        name: f.get('name'),
+        description: f.get('description'),
+        billingCycle: f.get('billingCycle'),
+        durationDays: Number(f.get('durationDays')),
+        pricePaise: Math.round(Number(f.get('priceInr')) * 100),
+        gstRateBps: Math.round(Number(f.get('gstPercent')) * 100),
+        maxActivations: Number(f.get('maxActivations')),
+        features,
+        isPublic: f.get('isPublic') === 'on',
+        isActive: true,
+      });
+      setShowPlanModal(false);
+      onToast('Subscription plan created.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create plan.', 'danger');
+    }
+  }
+
+  async function togglePlan(id: string, isActive: boolean) {
+    try {
+      await writeApi(`/api/v1/super-admin/plans/${id}`, { isActive: !isActive }, 'PATCH');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update plan.', 'danger');
+    }
+  }
+
+  async function createCoupon(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const discountType = String(f.get('discountType')) as 'percent' | 'flat';
+    const rawVal = Number(f.get('discountValue'));
+    const maxRed = String(f.get('maxRedemptions') ?? '').trim();
+    try {
+      await writeApi('/api/v1/super-admin/coupons', {
+        code: String(f.get('code')).toUpperCase(),
+        discountType,
+        discountValue: discountType === 'flat' ? Math.round(rawVal * 100) : Math.round(rawVal),
+        maxRedemptions: maxRed ? Number(maxRed) : null,
+        active: true,
+      });
+      setShowCouponModal(false);
+      onToast('Coupon created.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create coupon.', 'danger');
+    }
+  }
+
+  return (
+    <>
+      <div className="card-panel">
+        <div className="panel-head">
+          <div><h2>Subscription Plans</h2><p>Configure monthly, quarterly, 6-month, yearly, or custom-duration plans.</p></div>
+          <button className="btn btn-primary btn-sm" onClick={() => setShowPlanModal(true)}><i className="bi bi-plus-lg me-1" /> New Plan</button>
+        </div>
+        <div className="table-responsive">
+          <table className="table align-middle">
+            <thead><tr><th>Plan</th><th>Cycle / Days</th><th>Price (ex. GST)</th><th>Max Keys</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {plans.map((p) => (
+                <tr key={p.id}>
+                  <td><b>{p.name}</b> <span className="mono small text-secondary">({p.code})</span><div className="small text-secondary">{p.description}</div></td>
+                  <td>{p.billingCycle.replace('_', ' ')} · {p.durationDays}d</td>
+                  <td>{formatInr(p.pricePaise)} <span className="small text-secondary">+{p.gstRateBps / 100}% GST</span></td>
+                  <td>{p.maxActivations}</td>
+                  <td><span className={`badge-pill ${p.isActive ? 'badge-success' : 'badge-danger'}`}>{p.isActive ? 'Active' : 'Disabled'}</span></td>
+                  <td>
+                    <button className="btn btn-sm btn-outline-secondary" onClick={() => void togglePlan(p.id, p.isActive)}>
+                      {p.isActive ? 'Disable' : 'Enable'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card-panel">
+        <div className="panel-head">
+          <div><h2>Discount Coupons</h2><p>Create promotional percentage or flat rupee discount codes.</p></div>
+          <button className="btn btn-outline-primary btn-sm" onClick={() => setShowCouponModal(true)}><i className="bi bi-ticket-perforated me-1" /> New Coupon</button>
+        </div>
+        <div className="table-responsive">
+          <table className="table align-middle">
+            <thead><tr><th>Code</th><th>Discount</th><th>Redemptions</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {coupons.map((c) => (
+                <tr key={c.id}>
+                  <td className="mono fw-bold">{c.code}</td>
+                  <td>{c.discountType === 'percent' ? `${c.discountValue}% off` : `${formatInr(c.discountValue)} off`}</td>
+                  <td>{c.redeemedCount}{c.maxRedemptions ? ` / ${c.maxRedemptions}` : ''}</td>
+                  <td><span className={`badge-pill ${c.active ? 'badge-success' : 'badge-danger'}`}>{c.active ? 'Active' : 'Disabled'}</span></td>
+                  <td>
+                    <button className="btn btn-sm btn-outline-secondary" onClick={() => void writeApi(`/api/v1/super-admin/coupons/${c.id}`, { active: !c.active }, 'PATCH').then(load)}>
+                      {c.active ? 'Disable' : 'Enable'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!coupons.length && <tr><td colSpan={5} className="text-center text-secondary py-3">No coupons created yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showPlanModal && (
+        <div className="modal-overlay">
+          <form className="modal-box" onSubmit={(e) => void createPlan(e)}>
+            <div className="panel-head"><h2>Create Subscription Plan</h2><button type="button" className="btn-close" onClick={() => setShowPlanModal(false)} /></div>
+            <div className="grid-2 mb-3">
+              <div><label className="form-label small">Product</label><select name="productId" className="form-select" required>{products.map((pr) => <option key={pr.id} value={pr.id}>{pr.name} ({pr.code})</option>)}</select></div>
+              <div><label className="form-label small">Plan Code</label><input name="code" className="form-control mono" placeholder="AKAI-PRO-YEARLY" required /></div>
+              <div><label className="form-label small">Plan Name</label><input name="name" className="form-control" required /></div>
+              <div>
+                <label className="form-label small">Billing Cycle</label>
+                <select name="billingCycle" className="form-select">
+                  <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option>
+                  <option value="half_yearly">6-Month</option><option value="yearly">Yearly</option><option value="custom">Custom</option>
+                </select>
+              </div>
+              <div><label className="form-label small">Duration (days)</label><input name="durationDays" type="number" className="form-control" defaultValue={30} min={1} required /></div>
+              <div><label className="form-label small">Price (INR ₹)</label><input name="priceInr" type="number" step="0.01" className="form-control" defaultValue={999} min={0} required /></div>
+              <div><label className="form-label small">GST %</label><input name="gstPercent" type="number" className="form-control" defaultValue={18} min={0} max={50} required /></div>
+              <div><label className="form-label small">Max Activations</label><input name="maxActivations" type="number" className="form-control" defaultValue={1} min={1} required /></div>
+            </div>
+            <div className="mb-3"><label className="form-label small">Description</label><input name="description" className="form-control" /></div>
+            <div className="mb-3"><label className="form-label small">Features (one per line)</label><textarea name="features" className="form-control" rows={3} placeholder="WhatsApp key delivery&#10;Priority support" /></div>
+            <div className="form-check mb-3"><input className="form-check-input" type="checkbox" name="isPublic" defaultChecked id="pubCheck" /><label className="form-check-label small" htmlFor="pubCheck">Show on public pricing page</label></div>
+            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowPlanModal(false)}>Cancel</button><button className="btn btn-primary">Save Plan</button></div>
+          </form>
+        </div>
+      )}
+
+      {showCouponModal && (
+        <div className="modal-overlay">
+          <form className="modal-box" onSubmit={(e) => void createCoupon(e)}>
+            <div className="panel-head"><h2>Create Coupon Code</h2><button type="button" className="btn-close" onClick={() => setShowCouponModal(false)} /></div>
+            <div className="mb-3"><label className="form-label small">Coupon Code</label><input name="code" className="form-control mono" placeholder="LAUNCH20" required /></div>
+            <div className="grid-2 mb-3">
+              <div><label className="form-label small">Discount Type</label><select name="discountType" className="form-select"><option value="percent">Percentage (%)</option><option value="flat">Flat Amount (₹)</option></select></div>
+              <div><label className="form-label small">Discount Value</label><input name="discountValue" type="number" className="form-control" min={1} required /></div>
+            </div>
+            <div className="mb-3"><label className="form-label small">Max Redemptions (optional)</label><input name="maxRedemptions" type="number" className="form-control" min={1} /></div>
+            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowCouponModal(false)}>Cancel</button><button className="btn btn-primary">Create Coupon</button></div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function UpiConfigSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [cfg, setCfg] = useState<{
+    upiVpa: string; upiPayeeName: string; bankName: string; accountName: string;
+    accountNumber: string; ifscCode: string; paymentNote: string; whatsappSupportNumber: string;
+  } | null>(null);
+
+  useEffect(() => {
+    apiGet<{ data: typeof cfg }>('/api/v1/super-admin/billing-config')
+      .then((res) => setCfg(res.data))
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
+
+  async function save(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    try {
+      const res = await writeApi<{ data: typeof cfg }>('/api/v1/super-admin/billing-config', {
+        upiVpa: f.get('upiVpa'),
+        upiPayeeName: f.get('upiPayeeName'),
+        bankName: f.get('bankName'),
+        accountName: f.get('accountName'),
+        accountNumber: f.get('accountNumber'),
+        ifscCode: f.get('ifscCode'),
+        paymentNote: f.get('paymentNote'),
+        whatsappSupportNumber: f.get('whatsappSupportNumber'),
+      }, 'PUT');
+      setCfg(res.data);
+      onToast('UPI and billing payment details saved.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Save failed.', 'danger');
+    }
+  }
+
+  if (!cfg) return <div className="card-panel">Loading UPI settings…</div>;
+
+  return (
+    <div className="card-panel">
+      <div className="panel-head"><div><h2>Direct UPI & WhatsApp Billing Settings</h2><p>Customers pay directly to this UPI ID / bank account and confirm via WhatsApp or UTR submission.</p></div></div>
+      <form onSubmit={(e) => void save(e)}>
+        <div className="grid-2 mb-3">
+          <div><label className="form-label small fw-semibold">Admin UPI ID (VPA)</label><input name="upiVpa" className="form-control mono" defaultValue={cfg.upiVpa} required /></div>
+          <div><label className="form-label small fw-semibold">Payee / Business Name</label><input name="upiPayeeName" className="form-control" defaultValue={cfg.upiPayeeName} required /></div>
+          <div><label className="form-label small fw-semibold">WhatsApp Billing Support Number</label><input name="whatsappSupportNumber" className="form-control mono" defaultValue={cfg.whatsappSupportNumber} required /></div>
+          <div><label className="form-label small fw-semibold">Bank Name (optional)</label><input name="bankName" className="form-control" defaultValue={cfg.bankName} /></div>
+          <div><label className="form-label small fw-semibold">Bank Account Holder</label><input name="accountName" className="form-control" defaultValue={cfg.accountName} /></div>
+          <div><label className="form-label small fw-semibold">Account Number</label><input name="accountNumber" className="form-control mono" defaultValue={cfg.accountNumber} /></div>
+          <div><label className="form-label small fw-semibold">IFSC Code</label><input name="ifscCode" className="form-control mono" defaultValue={cfg.ifscCode} /></div>
+          <div><label className="form-label small fw-semibold">Payment Instructions Note</label><input name="paymentNote" className="form-control" defaultValue={cfg.paymentNote} /></div>
+        </div>
+        <button className="btn btn-primary">Save UPI & Payment Settings</button>
+      </form>
+    </div>
+  );
+}
+
+export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [statusFilter, setStatusFilter] = useState('');
+  const [orders, setOrders] = useState<Array<{
+    id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string; whatsappNumber: string;
+    customer: { companyOrSchoolName: string; user: { email: string } };
+    plan: { name: string };
+    payments: Array<{ id: string; utrOrReference: string; method: string; status: string }>;
+  }>>([]);
+  const [confirmingOrder, setConfirmingOrder] = useState<(typeof orders)[number] | null>(null);
+
+  const load = useCallback(() => {
+    apiGet<{ data: typeof orders }>(`/api/v1/super-admin/orders${statusFilter ? `?status=${statusFilter}` : ''}`)
+      .then((res) => setOrders(res.data || []))
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [statusFilter, onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function submitConfirm(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!confirmingOrder) return;
+    const f = new FormData(e.currentTarget);
+    try {
+      const res = await writeApi<{ issuedLicense: { licenseNumber: string } | null }>(`/api/v1/super-admin/orders/${confirmingOrder.id}/confirm-payment`, {
+        utrOrReference: f.get('utrOrReference'),
+        method: f.get('method'),
+        reason: f.get('reason'),
+        autoIssueIfInstallationPresent: true,
+      });
+      setConfirmingOrder(null);
+      onToast(res.issuedLicense ? `Payment verified & license ${res.issuedLicense.licenseNumber} issued via WhatsApp!` : 'Payment confirmed! WhatsApp sent asking customer for Installation ID.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Confirmation failed.', 'danger');
+    }
+  }
+
+  async function refundOrder(id: string) {
+    const reason = window.prompt('Enter refund reason (revokes active license for this subscription):');
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await writeApi(`/api/v1/super-admin/orders/${id}/refund`, { reason: reason.trim(), revokeLicense: true });
+      onToast('Order marked refunded and active license revoked.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Refund failed.', 'danger');
+    }
+  }
+
+  return (
+    <div className="card-panel">
+      <div className="panel-head">
+        <div><h2>Orders & UPI Verification</h2><p>Verify incoming UPI UTR references to activate subscriptions and trigger WhatsApp key delivery.</p></div>
+        <select className="form-select form-select-sm" style={{ width: 200 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="">All statuses</option>
+          <option value="payment_pending">Pending payment</option>
+          <option value="paid">Paid</option>
+          <option value="refunded">Refunded</option>
+        </select>
+      </div>
+      <div className="table-responsive">
+        <table className="table align-middle">
+          <thead><tr><th>Order</th><th>Customer</th><th>Plan</th><th>Total</th><th>Submitted UTR</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            {orders.map((o) => {
+              const latestPay = o.payments[0];
+              return (
+                <tr key={o.id}>
+                  <td className="mono fw-bold">{o.orderNumber}<div className="small text-secondary fw-normal">{o.createdAt.slice(0, 10)}</div></td>
+                  <td>{o.customer.companyOrSchoolName}<div className="small text-secondary mono">{o.whatsappNumber}</div></td>
+                  <td>{o.plan.name}</td>
+                  <td className="fw-bold">{formatInr(o.totalPaise)}</td>
+                  <td className="mono">{latestPay ? `${latestPay.utrOrReference} (${latestPay.status})` : '—'}</td>
+                  <td><span className={`badge-pill ${o.status === 'paid' ? 'badge-success' : o.status === 'refunded' ? 'badge-danger' : 'badge-warning'}`}>{o.status.replace(/_/g, ' ')}</span></td>
+                  <td>
+                    {o.status === 'payment_pending' && (
+                      <button className="btn btn-sm btn-primary" onClick={() => setConfirmingOrder(o)}>Confirm UTR</button>
+                    )}
+                    {o.status === 'paid' && (
+                      <button className="btn btn-sm btn-outline-danger" onClick={() => void refundOrder(o.id)}>Refund</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {!orders.length && <tr><td colSpan={7} className="text-center text-secondary py-4">No orders found.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      {confirmingOrder && (
+        <div className="modal-overlay">
+          <form className="modal-box" onSubmit={(e) => void submitConfirm(e)}>
+            <div className="panel-head"><h2>Verify UPI Payment — {confirmingOrder.orderNumber}</h2><button type="button" className="btn-close" onClick={() => setConfirmingOrder(null)} /></div>
+            <p className="small text-secondary">Amount expected: <b>{formatInr(confirmingOrder.totalPaise)}</b> from <b>{confirmingOrder.customer.companyOrSchoolName}</b></p>
+            <div className="mb-3"><label className="form-label small">Verified UTR / Bank Reference</label><input name="utrOrReference" className="form-control mono" defaultValue={confirmingOrder.payments[0]?.utrOrReference ?? ''} required /></div>
+            <div className="mb-3">
+              <label className="form-label small">Method</label>
+              <select name="method" className="form-select" defaultValue={confirmingOrder.payments[0]?.method ?? 'upi'}>
+                <option value="upi">UPI</option><option value="qr">UPI QR</option><option value="bank_transfer">Bank Transfer</option><option value="cash">Cash</option>
+              </select>
+            </div>
+            <div className="mb-3"><label className="form-label small">Verification Note / Reason</label><input name="reason" className="form-control" defaultValue="Verified against bank statement" required /></div>
+            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setConfirmingOrder(null)}>Cancel</button><button className="btn btn-success">Confirm Payment & Notify WhatsApp</button></div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [q, setQ] = useState('');
+  const [licenses, setLicenses] = useState<Array<{
+    id: string; licenseNumber: string; installationId: string; status: string; issueType: string;
+    issuedAt: string; expiresAt: string; licenseKey: string;
+    customer: { id: string; companyOrSchoolName: string; whatsappNumber: string };
+    plan: { id: string; name: string };
+  }>>([]);
+  const [transfers, setTransfers] = useState<Array<{
+    id: string; oldInstallationId: string; newInstallationId: string; policy: string; status: string; requestedVia: string; createdAt: string;
+    customer: { companyOrSchoolName: string };
+  }>>([]);
+  const [customers, setCustomers] = useState<Array<{ id: string; companyOrSchoolName: string }>>([]);
+  const [plans, setPlans] = useState<Array<{ id: string; name: string }>>([]);
+  const [showIssueModal, setShowIssueModal] = useState(false);
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    Promise.all([
+      apiGet<{ data: typeof licenses; transfers: typeof transfers }>(`/api/v1/super-admin/licenses?q=${encodeURIComponent(q)}`),
+      apiGet<{ data: typeof customers }>('/api/v1/super-admin/customers'),
+      apiGet<{ plans: typeof plans }>('/api/v1/super-admin/plans'),
+    ])
+      .then(([l, c, p]) => {
+        setLicenses(l.data || []);
+        setTransfers(l.transfers || []);
+        setCustomers(c.data || []);
+        setPlans(p.plans || []);
+      })
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [q, onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function issueKey(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const customDate = String(f.get('customDate') ?? '').trim();
+    try {
+      const res = await writeApi<{ data: { licenseKey: string } }>('/api/v1/super-admin/licenses/issue', {
+        customerId: f.get('customerId'),
+        planId: f.get('planId'),
+        installationId: f.get('installationId'),
+        issueType: f.get('issueType'),
+        ...(customDate ? { customExpiresAt: new Date(`${customDate}T23:59:59.000Z`).toISOString() } : {}),
+        reason: f.get('reason') || 'Manual issue by Super Admin',
+      });
+      setShowIssueModal(false);
+      setSelectedKey(res.data.licenseKey);
+      onToast('Signed ECDSA P-256 license issued and sent to customer WhatsApp.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Issue failed.', 'danger');
+    }
+  }
+
+  async function transferKey(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    try {
+      const res = await writeApi<{ newLicense: { licenseKey: string } }>('/api/v1/super-admin/licenses/transfer', {
+        deactivationCode: f.get('deactivationCode'),
+        newInstallationId: f.get('newInstallationId'),
+        policy: f.get('policy'),
+        reason: f.get('reason') || 'Admin transfer',
+      });
+      setShowTransferModal(false);
+      setSelectedKey(res.newLicense.licenseKey);
+      onToast('License transferred and replacement key delivered via WhatsApp.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Transfer failed.', 'danger');
+    }
+  }
+
+  async function revokeLicense(id: string) {
+    const reason = window.prompt('Reason for revoking this license:');
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await writeApi(`/api/v1/super-admin/licenses/${id}/revoke`, { reason: reason.trim() });
+      onToast('License revoked.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Revoke failed.', 'danger');
+    }
+  }
+
+  return (
+    <>
+      <div className="card-panel">
+        <div className="panel-head">
+          <div><h2>ECDSA P-256 License Registry</h2><p>Issue, inspect, renew, transfer, or revoke signed licenses.</p></div>
+          <div className="d-flex gap-2 flex-wrap">
+            <input className="form-control form-control-sm" style={{ width: 220 }} placeholder="Search Installation ID / Key No…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <button className="btn btn-outline-primary btn-sm" onClick={() => setShowTransferModal(true)}>Transfer Key</button>
+            <button className="btn btn-primary btn-sm" onClick={() => setShowIssueModal(true)}><i className="bi bi-key me-1" /> Issue License</button>
+          </div>
+        </div>
+
+        {selectedKey && (
+          <div className="mb-3">
+            <div className="d-flex justify-content-between align-items-center mb-1"><span className="small fw-bold">Generated License Key</span><button className="btn btn-sm btn-link" onClick={() => void navigator.clipboard.writeText(selectedKey)}>Copy Key</button></div>
+            <div className="key-box mono">{selectedKey}</div>
+          </div>
+        )}
+
+        <div className="table-responsive">
+          <table className="table align-middle">
+            <thead><tr><th>License No</th><th>Installation ID</th><th>Customer / Plan</th><th>Expires</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {licenses.map((l) => (
+                <tr key={l.id}>
+                  <td className="mono fw-bold">{l.licenseNumber}</td>
+                  <td className="mono">{l.installationId}</td>
+                  <td>{l.customer.companyOrSchoolName}<div className="small text-secondary">{l.plan.name}</div></td>
+                  <td className="mono">{l.expiresAt.slice(0, 10)}</td>
+                  <td><span className="badge-pill badge-info">{l.issueType}</span></td>
+                  <td><span className={`badge-pill ${l.status === 'active' ? 'badge-success' : l.status === 'revoked' ? 'badge-danger' : 'badge-warning'}`}>{l.status}</span></td>
+                  <td className="d-flex gap-1">
+                    <button className="btn btn-sm btn-outline-secondary" onClick={() => setSelectedKey(l.licenseKey)}>View</button>
+                    {l.status === 'active' && (
+                      <>
+                        <button className="btn btn-sm btn-outline-primary" onClick={() => void writeApi(`/api/v1/super-admin/licenses/${l.id}/renew`, {}).then(() => { onToast('Renewed and sent via WhatsApp.'); load(); })}>Renew</button>
+                        <button className="btn btn-sm btn-outline-danger" onClick={() => void revokeLicense(l.id)}>Revoke</button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!licenses.length && <tr><td colSpan={7} className="text-center text-secondary py-4">No licenses issued yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card-panel">
+        <div className="panel-head"><h2>Transfer Requests & History</h2></div>
+        <div className="table-responsive">
+          <table className="table table-sm align-middle">
+            <thead><tr><th>Customer</th><th>Old Installation</th><th>New Installation</th><th>Policy</th><th>Via</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {transfers.map((t) => (
+                <tr key={t.id}>
+                  <td>{t.customer.companyOrSchoolName}</td>
+                  <td className="mono">{t.oldInstallationId}</td>
+                  <td className="mono">{t.newInstallationId}</td>
+                  <td>{t.policy.replace(/_/g, ' ')}</td>
+                  <td>{t.requestedVia}</td>
+                  <td><span className={`badge-pill ${t.status === 'completed' ? 'badge-success' : 'badge-warning'}`}>{t.status}</span></td>
+                  <td>
+                    {t.status === 'requested' && (
+                      <button className="btn btn-sm btn-primary" onClick={() => void writeApi(`/api/v1/super-admin/licenses/transfers/${t.id}/approve`, {}).then(() => { onToast('Transfer approved & replacement key delivered.'); load(); })}>
+                        Approve
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!transfers.length && <tr><td colSpan={7} className="text-center text-secondary py-3">No transfers recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showIssueModal && (
+        <div className="modal-overlay">
+          <form className="modal-box" onSubmit={(e) => void issueKey(e)}>
+            <div className="panel-head"><h2>Issue Signed ECDSA P-256 License</h2><button type="button" className="btn-close" onClick={() => setShowIssueModal(false)} /></div>
+            <div className="mb-3"><label className="form-label small">Customer</label><select name="customerId" className="form-select" required>{customers.map((c) => <option key={c.id} value={c.id}>{c.companyOrSchoolName}</option>)}</select></div>
+            <div className="mb-3"><label className="form-label small">Plan</label><select name="planId" className="form-select" required>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
+            <div className="mb-3"><label className="form-label small">Installation ID</label><input name="installationId" className="form-control mono" placeholder="AKAI-INST-1234-ABCD-5678" required /></div>
+            <div className="grid-2 mb-3">
+              <div><label className="form-label small">Issue Type</label><select name="issueType" className="form-select"><option value="manual">Manual</option><option value="replacement">Replacement</option><option value="initial">Initial</option></select></div>
+              <div><label className="form-label small">Custom Expiry Date (optional)</label><input name="customDate" type="date" className="form-control" /></div>
+            </div>
+            <div className="mb-3"><label className="form-label small">Reason</label><input name="reason" className="form-control" defaultValue="Issued from Super Admin Console" /></div>
+            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowIssueModal(false)}>Cancel</button><button className="btn btn-primary">Sign & Deliver</button></div>
+          </form>
+        </div>
+      )}
+
+      {showTransferModal && (
+        <div className="modal-overlay">
+          <form className="modal-box" onSubmit={(e) => void transferKey(e)}>
+            <div className="panel-head"><h2>Transfer License</h2><button type="button" className="btn-close" onClick={() => setShowTransferModal(false)} /></div>
+            <div className="mb-3"><label className="form-label small">Deactivation Code (AKAI-DEACT-… or ARS-DEACT-…)</label><textarea name="deactivationCode" className="form-control mono" rows={3} required /></div>
+            <div className="mb-3"><label className="form-label small">New Installation ID</label><input name="newInstallationId" className="form-control mono" placeholder="AKAI-INST-9999-ABCD-1111" required /></div>
+            <div className="mb-3">
+              <label className="form-label small">Transfer Expiry Policy</label>
+              <select name="policy" className="form-select">
+                <option value="keep_expiry">Keep original expiry date</option>
+                <option value="reset_from_transfer">Reset remaining duration from transfer date</option>
+              </select>
+            </div>
+            <div className="mb-3"><label className="form-label small">Reason</label><input name="reason" className="form-control" defaultValue="Device migration" /></div>
+            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowTransferModal(false)}>Cancel</button><button className="btn btn-primary">Verify & Issue Replacement</button></div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function WhatsAppSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [cfg, setCfg] = useState<{ phoneNumberId: string; wabaId: string; hasAccessToken: boolean; hasVerifyToken: boolean; hasWebhookSecret: boolean; reminderDays: number[]; autoIssueOnInstallId: boolean; supportNumber: string } | null>(null);
+  const [templates, setTemplates] = useState<Array<{ id: string; name: string; workflowEvent: string; bodyPreview: string; metaStatus: string }>>([]);
+  const [messages, setMessages] = useState<Array<{ id: string; direction: string; toOrFromNumber: string; body: string; status: string; templateName: string | null; createdAt: string; errorMessage: string | null }>>([]);
+
+  const load = useCallback(() => {
+    Promise.all([
+      apiGet<{ data: typeof cfg }>('/api/v1/super-admin/whatsapp/config'),
+      apiGet<{ data: typeof templates }>('/api/v1/super-admin/whatsapp/templates'),
+      apiGet<{ data: typeof messages }>('/api/v1/super-admin/whatsapp/messages'),
+    ])
+      .then(([c, t, m]) => {
+        setCfg(c.data);
+        setTemplates(t.data || []);
+        setMessages(m.data || []);
+      })
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function saveConfig(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const accessToken = String(f.get('accessToken') ?? '').trim();
+    const verifyToken = String(f.get('verifyToken') ?? '').trim();
+    const webhookSecret = String(f.get('webhookSecret') ?? '').trim();
+    const reminderDays = String(f.get('reminderDays') ?? '7,3,1').split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
+    try {
+      await writeApi('/api/v1/super-admin/whatsapp/config', {
+        phoneNumberId: f.get('phoneNumberId'),
+        wabaId: f.get('wabaId'),
+        ...(accessToken ? { accessToken } : {}),
+        ...(verifyToken ? { verifyToken } : {}),
+        ...(webhookSecret ? { webhookSecret } : {}),
+        reminderDays,
+        autoIssueOnInstallId: f.get('autoIssueOnInstallId') === 'on',
+        supportNumber: f.get('supportNumber'),
+      }, 'PUT');
+      onToast('WhatsApp Cloud API configuration saved.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Save failed.', 'danger');
+    }
+  }
+
+  async function sendManual(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const f = new FormData(form);
+    try {
+      await writeApi('/api/v1/super-admin/whatsapp/send', { toNumber: f.get('toNumber'), message: f.get('message') });
+      form.reset();
+      onToast('WhatsApp message dispatched.');
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Send failed.', 'danger');
+    }
+  }
+
+  async function simulateInbound(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const f = new FormData(form);
+    try {
+      const res = await writeApi<{ data: { outcome: string } }>('/api/v1/super-admin/whatsapp/simulate-inbound', { fromNumber: f.get('fromNumber'), text: f.get('text') });
+      form.reset();
+      onToast(`Simulated inbound message processed: ${res.data.outcome}`);
+      load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Simulation failed.', 'danger');
+    }
+  }
+
+  return (
+    <>
+      <div className="grid-2">
+        <div className="card-panel">
+          <div className="panel-head"><h2>WhatsApp Business Cloud API Config</h2></div>
+          {cfg && (
+            <form onSubmit={(e) => void saveConfig(e)}>
+              <div className="grid-2 mb-3">
+                <div><label className="form-label small">Phone Number ID</label><input name="phoneNumberId" className="form-control mono" defaultValue={cfg.phoneNumberId} /></div>
+                <div><label className="form-label small">WABA ID</label><input name="wabaId" className="form-control mono" defaultValue={cfg.wabaId} /></div>
+                <div><label className="form-label small">Support Number</label><input name="supportNumber" className="form-control mono" defaultValue={cfg.supportNumber} required /></div>
+                <div><label className="form-label small">Reminder Days (comma)</label><input name="reminderDays" className="form-control mono" defaultValue={(cfg.reminderDays || [7, 3, 1]).join(',')} /></div>
+              </div>
+              <div className="mb-2"><label className="form-label small">Access Token {cfg.hasAccessToken && <span className="text-success">(configured)</span>}</label><input name="accessToken" type="password" className="form-control" placeholder="Leave blank to keep existing" /></div>
+              <div className="grid-2 mb-3">
+                <div><label className="form-label small">Webhook Verify Token {cfg.hasVerifyToken && <span className="text-success">(set)</span>}</label><input name="verifyToken" type="password" className="form-control" placeholder="Leave blank to keep" /></div>
+                <div><label className="form-label small">App Secret (HMAC) {cfg.hasWebhookSecret && <span className="text-success">(set)</span>}</label><input name="webhookSecret" type="password" className="form-control" placeholder="Leave blank to keep" /></div>
+              </div>
+              <div className="form-check mb-3"><input className="form-check-input" type="checkbox" name="autoIssueOnInstallId" defaultChecked={cfg.autoIssueOnInstallId} id="autoIssue" /><label className="form-check-label small" htmlFor="autoIssue">Automatically sign & deliver license when customer sends Installation ID on WhatsApp</label></div>
+              <button className="btn btn-primary btn-sm">Save WhatsApp Config</button>
+            </form>
+          )}
+        </div>
+
+        <div className="card-panel">
+          <div className="panel-head"><h2>Send Manual Message / Sandbox Test</h2></div>
+          <form className="mb-4" onSubmit={(e) => void sendManual(e)}>
+            <div className="mb-2"><label className="form-label small">Recipient WhatsApp Number</label><input name="toNumber" className="form-control mono" placeholder="+919876543210" required /></div>
+            <div className="mb-2"><label className="form-label small">Message</label><textarea name="message" className="form-control" rows={2} required /></div>
+            <button className="btn btn-primary btn-sm">Send Outbound Message</button>
+          </form>
+          <hr />
+          <form onSubmit={(e) => void simulateInbound(e)}>
+            <div className="small fw-bold mb-2">Simulate Customer Inbound Reply (Test Installation ID / STATUS)</div>
+            <div className="d-flex gap-2">
+              <input name="fromNumber" className="form-control form-control-sm mono" placeholder="+919876543210" required />
+              <input name="text" className="form-control form-control-sm mono" placeholder="AKAI-INST-1234-ABCD-5678" required />
+              <button className="btn btn-outline-secondary btn-sm">Simulate</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div className="card-panel">
+        <div className="panel-head"><h2>Approved Workflow Templates</h2></div>
+        <div className="table-responsive">
+          <table className="table table-sm">
+            <thead><tr><th>Name</th><th>Event</th><th>Preview</th><th>Status</th></tr></thead>
+            <tbody>
+              {templates.map((t) => (
+                <tr key={t.id}><td className="mono">{t.name}</td><td>{t.workflowEvent}</td><td className="small">{t.bodyPreview}</td><td><span className="badge-pill badge-success">{t.metaStatus}</span></td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card-panel">
+        <div className="panel-head"><h2>WhatsApp Message Delivery & Inbound Log</h2></div>
+        <div className="table-responsive">
+          <table className="table table-sm align-middle">
+            <thead><tr><th>Time</th><th>Dir</th><th>Phone</th><th>Message</th><th>Status</th></tr></thead>
+            <tbody>
+              {messages.map((m) => (
+                <tr key={m.id}>
+                  <td className="small text-secondary">{m.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                  <td><span className={`badge-pill ${m.direction === 'inbound' ? 'badge-info' : 'badge-success'}`}>{m.direction}</span></td>
+                  <td className="mono">{m.toOrFromNumber}</td>
+                  <td className="small" style={{ maxWidth: 460 }}>{m.body}{m.errorMessage && <div className="text-danger">{m.errorMessage}</div>}</td>
+                  <td><span className={`badge-pill ${m.status === 'failed' ? 'badge-danger' : 'badge-success'}`}>{m.status}</span></td>
+                </tr>
+              ))}
+              {!messages.length && <tr><td colSpan={5} className="text-center text-secondary py-3">No WhatsApp messages logged yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
+  const [data, setData] = useState<{
+    planBreakdown: Array<{ id: string; name: string; code: string; _count: { subscriptions: number; orders: number; licenses: number } }>;
+    auditLogs: Array<{ id: string; action: string; entityType: string; entityId: string; actorRole: string; createdAt: string; actor: { email: string } | null }>;
+  } | null>(null);
+
+  useEffect(() => {
+    apiGet<typeof data>('/api/v1/super-admin/reports')
+      .then(setData)
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
+
+  if (!data) return <div className="card-panel">Loading reports & audit trail…</div>;
+
+  return (
+    <>
+      <div className="card-panel">
+        <div className="panel-head"><h2>Plan Popularity & License Activity</h2></div>
+        <div className="table-responsive">
+          <table className="table table-sm">
+            <thead><tr><th>Plan</th><th>Subscriptions</th><th>Orders</th><th>Licenses Issued</th></tr></thead>
+            <tbody>
+              {data.planBreakdown.map((p) => (
+                <tr key={p.id}><td><b>{p.name}</b> <span className="mono small text-secondary">({p.code})</span></td><td>{p._count.subscriptions}</td><td>{p._count.orders}</td><td>{p._count.licenses}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="card-panel">
+        <div className="panel-head"><h2>Immutable Platform Audit Log</h2></div>
+        <div className="table-responsive">
+          <table className="table table-sm">
+            <thead><tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th></tr></thead>
+            <tbody>
+              {data.auditLogs.map((a) => (
+                <tr key={a.id}>
+                  <td className="small text-secondary">{a.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                  <td>{a.actor?.email ?? 'system'}</td>
+                  <td>{a.actorRole}</td>
+                  <td className="mono fw-semibold">{a.action}</td>
+                  <td className="mono small">{a.entityType}:{a.entityId.slice(0, 8)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}

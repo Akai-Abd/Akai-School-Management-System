@@ -288,4 +288,111 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     const afterRevoke = await fetch(`${baseUrl}/api/v1/students`, { headers: { Cookie: adminAuth.cookie } });
     assert.equal(afterRevoke.status, 403);
   });
+
+  await t.test('SaaS subscription, Direct UPI UTR confirmation, WhatsApp Installation ID -> ECDSA P-256 license & Super Admin isolation', async () => {
+    const superEmail = `super-${runId}@example.test`;
+    const superHash = await argon2.hash(password, { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
+    await prisma.user.create({
+      data: { name: 'Super Operator', email: superEmail, passwordHash: superHash, platformRole: 'super_admin' },
+    });
+
+    // Customer registers on public SaaS website
+    const csrfInit = await fetch(`${baseUrl}/api/v1/auth/csrf`);
+    const regCookie = csrfInit.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const { csrfToken: regCsrf } = (await csrfInit.json()) as { csrfToken: string };
+    const custEmail = `buyer-${runId}@example.test`;
+    const custWa = `+9198${String(Date.now()).slice(-8)}`;
+    const regRes = await fetch(`${baseUrl}/api/v1/public/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: regCookie, 'X-CSRF-Token': regCsrf },
+      body: JSON.stringify({
+        name: 'Buyer One',
+        companyOrSchoolName: 'Alpha School',
+        email: custEmail,
+        whatsappNumber: custWa,
+        password,
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const custCookie = regRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const regBody = (await regRes.json()) as { csrfToken: string };
+
+    // Customer cannot access Super Admin SaaS routes
+    const deniedSa = await fetch(`${baseUrl}/api/v1/super-admin/overview`, { headers: { Cookie: custCookie } });
+    assert.equal(deniedSa.status, 403);
+
+    // Public plans list returns seeded plans
+    const plansRes = await fetch(`${baseUrl}/api/v1/public/plans`);
+    assert.equal(plansRes.status, 200);
+    const plansBody = (await plansRes.json()) as { plans: Array<{ id: string }> };
+    assert.ok(plansBody.plans.length >= 1);
+
+    // Customer creates Direct UPI order
+    const ordRes = await fetch(`${baseUrl}/api/v1/public/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Cookie: custCookie,
+        'X-CSRF-Token': regBody.csrfToken,
+        'Idempotency-Key': `ord-${runId}`,
+      },
+      body: JSON.stringify({ planId: plansBody.plans[0]!.id }),
+    });
+    assert.equal(ordRes.status, 201);
+    const ordBody = (await ordRes.json()) as { data: { id: string } };
+
+    // Customer submits UTR
+    const utrRes = await fetch(`${baseUrl}/api/v1/customer/orders/${ordBody.data.id}/submit-utr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: custCookie, 'X-CSRF-Token': regBody.csrfToken },
+      body: JSON.stringify({ method: 'upi', utrOrReference: `UTR${runId}` }),
+    });
+    assert.equal(utrRes.status, 201);
+
+    // Super Admin signs in via dedicated Super Admin login endpoint
+    const saCsrfRes = await fetch(`${baseUrl}/api/v1/auth/csrf`);
+    const saInitCookie = saCsrfRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const { csrfToken: saInitToken } = (await saCsrfRes.json()) as { csrfToken: string };
+    const saLoginRes = await fetch(`${baseUrl}/api/v1/auth/super-admin-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saInitCookie, 'X-CSRF-Token': saInitToken },
+      body: JSON.stringify({ email: superEmail, password }),
+    });
+    assert.equal(saLoginRes.status, 200);
+    const saCookie = saLoginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const { csrfToken: saCsrf } = (await saLoginRes.json()) as { csrfToken: string };
+
+    // Super Admin confirms UTR payment
+    const confirmRes = await fetch(`${baseUrl}/api/v1/super-admin/orders/${ordBody.data.id}/confirm-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ utrOrReference: `UTR${runId}`, method: 'upi', reason: 'Bank credit matched' }),
+    });
+    assert.equal(confirmRes.status, 200);
+
+    // Customer replies with Installation ID on WhatsApp (simulated inbound webhook)
+    const installId = `AKAI-INST-1111-2222-3333`;
+    const simRes = await fetch(`${baseUrl}/api/v1/super-admin/whatsapp/simulate-inbound`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ fromNumber: custWa, text: installId }),
+    });
+    assert.equal(simRes.status, 200);
+    const simBody = (await simRes.json()) as { data: { outcome: string; licenseId?: string } };
+    assert.equal(simBody.data.outcome, 'license_issued');
+
+    // Customer sees issued license in Customer Portal and client software can activate it
+    const custOverview = await fetch(`${baseUrl}/api/v1/customer/overview`, { headers: { Cookie: custCookie } });
+    assert.equal(custOverview.status, 200);
+    const ovBody = (await custOverview.json()) as { licenses: Array<{ licenseKey: string; installationId: string }> };
+    assert.equal(ovBody.licenses.length, 1);
+    const actRes = await fetch(`${baseUrl}/api/v1/licenses/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ licenseKey: ovBody.licenses[0]!.licenseKey, installationId: installId }),
+    });
+    assert.equal(actRes.status, 200);
+    assert.equal(((await actRes.json()) as { active: boolean }).active, true);
+  });
 });
