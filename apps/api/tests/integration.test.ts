@@ -395,6 +395,27 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     assert.equal(actRes.status, 200);
     assert.equal(((await actRes.json()) as { active: boolean }).active, true);
 
+    // Active customer can provision/open their School Dashboard and return to Billing Portal
+    const launchRes = await fetch(`${baseUrl}/api/v1/customer/school/launch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: custCookie, 'X-CSRF-Token': regBody.csrfToken },
+      body: JSON.stringify({}),
+    });
+    assert.equal(launchRes.status, 200);
+    const launchBody = (await launchRes.json()) as { activeSchoolId: string; csrfToken: string };
+    assert.ok(launchBody.activeSchoolId);
+    const dashAfterLaunch = await fetch(`${baseUrl}/api/v1/school/dashboard`, { headers: { Cookie: custCookie } });
+    assert.equal(dashAfterLaunch.status, 200);
+    const exitRes = await fetch(`${baseUrl}/api/v1/customer/school/exit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: custCookie, 'X-CSRF-Token': launchBody.csrfToken },
+      body: JSON.stringify({}),
+    });
+    assert.equal(exitRes.status, 200);
+    const exitBody = (await exitRes.json()) as { activeSchoolId: string | null; csrfToken: string };
+    assert.equal(exitBody.activeSchoolId, null);
+    regBody.csrfToken = exitBody.csrfToken;
+
     // Deactivation + customer transfer request + Super Admin approval deactivates old activation and issues replacement key
     const deactRes = await fetch(`${baseUrl}/api/v1/licenses/deactivate`, {
       method: 'POST',

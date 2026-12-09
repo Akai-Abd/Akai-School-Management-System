@@ -123,19 +123,23 @@ export default function App() {
 
   const toggleTheme = () => setTheme((current) => (current === 'light' ? 'dark' : 'light'));
 
-  useEffect(() => {
-    fetch('/api/v1/auth/me', { credentials: 'include' })
-      .then(async (r) => (r.ok ? ((await r.json()) as Me) : null))
-      .then((value) => {
-        setMe(value);
-        setCsrfToken(value?.csrfToken ?? null);
-      })
-      .catch(() => {
-        setMe(null);
-        setCsrfToken(null);
-      })
-      .finally(() => setLoading(false));
+  const loadMe = useCallback(async () => {
+    try {
+      const r = await fetch('/api/v1/auth/me', { credentials: 'include' });
+      const value = r.ok ? ((await r.json()) as Me) : null;
+      setMe(value);
+      setCsrfToken(value?.csrfToken ?? null);
+    } catch {
+      setMe(null);
+      setCsrfToken(null);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadMe();
+  }, [loadMe]);
 
   const loadOverview = useCallback(async (activeSchoolId: string | null) => {
     if (!activeSchoolId) return;
@@ -217,6 +221,22 @@ export default function App() {
     };
   }, [profileMenuOpen, calendarOpen, mobileNavOpen]);
 
+  async function exitToBillingPortal() {
+    setLogoutError('');
+    try {
+      const res = await writeApi<{ csrfToken?: string }>('/api/v1/customer/school/exit', {});
+      if (res.csrfToken) setCsrfToken(res.csrfToken);
+      setProfileMenuOpen(false);
+      setStudents([]);
+      setDashboard(null);
+      window.history.replaceState({}, '', '/portal');
+      setActive('Overview');
+      await loadMe();
+    } catch (err) {
+      setLogoutError(err instanceof Error ? err.message : 'Could not return to billing portal.');
+    }
+  }
+
   async function logout() {
     setLogoutError('');
     try {
@@ -243,7 +263,18 @@ export default function App() {
   }
   if (!me) return <LoginPage theme={theme} onToggleTheme={toggleTheme} />;
   if (!me.activeSchoolId && (me.platformRole === 'customer' || me.customer)) {
-    return <CustomerPortal theme={theme} onToggleTheme={toggleTheme} onLogout={() => void logout()} />;
+    return (
+      <CustomerPortal
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onLogout={() => void logout()}
+        onOpenDashboard={async () => {
+          window.history.replaceState({}, '', '/');
+          setActive('Overview');
+          await loadMe();
+        }}
+      />
+    );
   }
   if (!me.activeSchoolId && (me.platformRole === 'super_admin' || me.platformRole === 'platform_admin')) {
     return (
@@ -347,6 +378,11 @@ export default function App() {
                   <span>{me.user.email}</span>
                 </div>
                 {logoutError && <div className="profile-menu-error" role="alert">{logoutError}</div>}
+                {(me.platformRole === 'customer' || me.customer) && (
+                  <button type="button" onClick={() => void exitToBillingPortal()}>
+                    <i className="bi bi-credit-card" />Back to Billing Portal
+                  </button>
+                )}
                 <button type="button" onClick={() => void logout()}>
                   <i className="bi bi-box-arrow-right" />Sign out
                 </button>

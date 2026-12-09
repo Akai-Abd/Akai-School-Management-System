@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
@@ -351,4 +352,75 @@ saasCustomerRouter.post('/licenses/transfer-request', async (req, res, next) => 
 
     return res.status(201).json({ data: transfer, message: 'Transfer request submitted for admin approval.' });
   } catch (e) { return next(e); }
+});
+
+saasCustomerRouter.post('/school/launch', async (req, res, next) => {
+  try {
+    const customerId = res.locals.customerId as string;
+    const userId = req.session.userId!;
+    const now = new Date();
+    const [customer, activeLicense] = await Promise.all([
+      prisma.customer.findUniqueOrThrow({
+        where: { id: customerId },
+        include: { linkedSchool: { select: { id: true, name: true, status: true } } },
+      }),
+      prisma.license.findFirst({
+        where: { customerId, status: 'active', expiresAt: { gt: now } },
+        orderBy: { expiresAt: 'desc' },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!activeLicense) {
+      return res.status(403).json({ code: 'LICENSE_REQUIRED', message: 'An active license is required to open the School Dashboard.', requestId: res.locals.requestId });
+    }
+    if (customer.linkedSchool && customer.linkedSchool.status !== 'active') {
+      return res.status(403).json({ code: 'SCHOOL_INACTIVE', message: 'Your school workspace is not active.', requestId: res.locals.requestId });
+    }
+
+    const school = await prisma.$transaction(async (tx) => {
+      if (customer.linkedSchool) {
+        const existing = await tx.schoolMembership.findFirst({
+          where: { schoolId: customer.linkedSchool.id, userId },
+          select: { id: true, active: true, role: true },
+        });
+        if (!existing) {
+          await tx.schoolMembership.create({ data: { schoolId: customer.linkedSchool.id, userId, role: 'school_admin', active: true } });
+        } else if (!existing.active) {
+          await tx.schoolMembership.update({ where: { id: existing.id }, data: { active: true } });
+        }
+        return { id: customer.linkedSchool.id, name: customer.linkedSchool.name, role: existing?.role ?? 'school_admin' };
+      }
+
+      const baseSlug = customer.companyOrSchoolName.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'school';
+      const created = await tx.school.create({
+        data: { name: customer.companyOrSchoolName, slug: `${baseSlug}-${customer.id.slice(0, 8)}` },
+        select: { id: true, name: true },
+      });
+      await tx.schoolMembership.create({ data: { schoolId: created.id, userId, role: 'school_admin', active: true } });
+      await tx.customer.update({ where: { id: customer.id }, data: { linkedSchoolId: created.id } });
+      await recordPlatformAudit(tx, {
+        actorId: userId,
+        actorRole: 'customer',
+        action: 'customer.school_provisioned',
+        entityType: 'school',
+        entityId: created.id,
+        metadata: { customerId: customer.id, schoolName: created.name },
+        ipAddress: req.ip ?? null,
+      });
+      return { id: created.id, name: created.name, role: 'school_admin' };
+    });
+
+    req.session.activeSchoolId = school.id;
+    req.session.role = school.role as 'school_admin';
+    req.session.csrfToken = randomBytes(32).toString('base64url');
+    return res.json({ activeSchoolId: school.id, school, csrfToken: req.session.csrfToken });
+  } catch (e) { return next(e); }
+});
+
+saasCustomerRouter.post('/school/exit', (req, res) => {
+  delete req.session.activeSchoolId;
+  delete req.session.role;
+  req.session.csrfToken = randomBytes(32).toString('base64url');
+  return res.json({ activeSchoolId: null, csrfToken: req.session.csrfToken });
 });

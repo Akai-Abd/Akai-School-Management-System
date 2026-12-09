@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { apiGet, writeApi } from '../lib/api';
+import { apiGet, setCsrfToken, writeApi } from '../lib/api';
 import { formatPaise, generateInstallationId, getStoredInstallationId, saveStoredInstallationId } from '../lib/format';
 import type { PublicPlan } from '../types';
 
@@ -22,10 +22,12 @@ export function CustomerPortal({
   theme,
   onToggleTheme,
   onLogout,
+  onOpenDashboard,
 }: {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onLogout: () => void;
+  onOpenDashboard: () => Promise<void>;
 }) {
   const [data, setData] = useState<CustomerOverview | null>(null);
   const [plans, setPlans] = useState<PublicPlan[]>([]);
@@ -42,6 +44,7 @@ export function CustomerPortal({
   const [showTransfer, setShowTransfer] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [launching, setLaunching] = useState(false);
 
   const load = useCallback(() => {
     Promise.all([
@@ -181,6 +184,20 @@ export function CustomerPortal({
     }
   }
 
+  async function openSchoolDashboard() {
+    setLaunching(true);
+    try {
+      const res = await writeApi<{ csrfToken?: string }>('/api/v1/customer/school/launch', {});
+      if (res.csrfToken) setCsrfToken(res.csrfToken);
+      await onOpenDashboard();
+    } catch (err) {
+      setTone('danger');
+      setMessage(err instanceof Error ? err.message : 'Could not open School Dashboard.');
+    } finally {
+      setLaunching(false);
+    }
+  }
+
   if (!data) return <div className="boot">Loading Customer Dashboard…</div>;
 
   const activeSub = data.subscriptions[0];
@@ -264,9 +281,16 @@ export function CustomerPortal({
                   <b>{activeLicense.licenseNumber}</b> · <span className="mono">{activeLicense.installationId}</span> · Expires {activeLicense.expiresAt.slice(0, 10)}
                 </div>
                 <div className="key-vault mb-2">{activeLicense.licenseKey}</div>
-                <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => void navigator.clipboard.writeText(activeLicense.licenseKey).then(() => setMessage('License key copied!'))}>
-                  <i className="bi bi-clipboard me-1" /> Copy License Key
-                </button>
+                <div className="d-flex gap-2 flex-wrap">
+                  {activeLicense.status === 'active' && (
+                    <button type="button" className="btn btn-sm btn-primary" disabled={launching} onClick={() => void openSchoolDashboard()}>
+                      <i className="bi bi-speedometer2 me-1" /> {launching ? 'Opening…' : 'Open School Dashboard'}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => void navigator.clipboard.writeText(activeLicense.licenseKey).then(() => setMessage('License key copied!'))}>
+                    <i className="bi bi-clipboard me-1" /> Copy License Key
+                  </button>
+                </div>
               </>
             ) : (
               <p className="small text-secondary mb-0">Your ECDSA P-256 signed license key will appear here and on WhatsApp once activated.</p>
