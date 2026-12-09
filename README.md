@@ -19,8 +19,7 @@ Requirements: Node.js 22+, npm, Docker Compose.
 2. Start local services with `docker compose up -d`.
 3. Install packages with `npm install`.
 4. Generate the Prisma client and create the initial schema migration: `npm run db:generate`, then `npm run db:baseline`, then `npm run db:migrate`.
-5. Set `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a one-time `SETUP_ADMIN_PASSWORD` (at least 14 characters) in the shell, then run `npm run setup:school`. Remove the password from the shell environment afterward.
-6. Start the API and web app with `npm run dev`.
+5. Start the API and web app with `npm run dev`, then open the app in your browser to complete first-time school and administrator setup (or run `npm run setup:school` with `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a 14+ character `SETUP_ADMIN_PASSWORD`, then clear the password).
 
 ## Render preview
 
@@ -28,7 +27,7 @@ Requirements: Node.js 22+, npm, Docker Compose.
 
 This free configuration is for a temporary preview only. Render may restart free services, erase Key Value data, and expire free PostgreSQL databases; it has no backup guarantee. Do not put real student or school records in it. The application itself also remains a development foundation, not a production release; see [the production-readiness tracker](docs/production-readiness.md).
 
-After the first deploy, open the service Shell and run `npm run setup:school` with `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a unique `SETUP_ADMIN_PASSWORD` of at least 14 characters set for that command. Clear the password immediately afterward. Do not add bootstrap credentials to the Blueprint or commit them.
+After the first deploy, open the service URL in your browser. While the database has no schools or users yet, the sign-in screen automatically switches to **Set up your school** so you can create the first school workspace and administrator account directly in the browser (no Render Shell required). Complete this immediately after deploying; once created, initial setup is permanently locked. If you prefer CLI provisioning on a paid shell, `npm run setup:school` remains available with `SETUP_SCHOOL_NAME`, `SETUP_SCHOOL_SLUG`, `SETUP_ADMIN_NAME`, `SETUP_ADMIN_EMAIL`, and a 14+ character `SETUP_ADMIN_PASSWORD`. Do not add bootstrap credentials to the Blueprint or commit them.
 
 The Compose database credentials are local development credentials only. Do not deploy the Compose file or sample secrets as production configuration. Production needs managed PostgreSQL 16 and Redis 7, a non-superuser application database role, TLS, managed secret storage, persistent private file storage, monitoring, backups and a separate worker process.
 
@@ -37,7 +36,7 @@ The Compose database credentials are local development credentials only. Do not 
 ## Current API surface
 
 - `GET /api/v1/healthz`, `GET /api/v1/readyz`
-- `GET /api/v1/auth/csrf`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
+- `GET /api/v1/auth/csrf`, `GET|POST /api/v1/auth/setup`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
 - `POST /api/v1/auth/password-reset/request`, `POST /api/v1/auth/password-reset/complete`
 - `GET /api/v1/school/dashboard`
 - `GET|POST /api/v1/students`

@@ -100,6 +100,25 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     const html = await fetch(`${baseUrl}/`);
     assert.equal(html.status, 200);
     assert.match(html.headers.get('content-type') || '', /text\/html/);
+    const setupStatus = await fetch(`${baseUrl}/api/v1/auth/setup`);
+    assert.equal(setupStatus.status, 200);
+    assert.deepEqual(await setupStatus.json(), { setupRequired: false });
+
+    const csrfRes = await fetch(`${baseUrl}/api/v1/auth/csrf`);
+    const cookie = csrfRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const { csrfToken } = (await csrfRes.json()) as { csrfToken: string };
+    const setupDenied = await fetch(`${baseUrl}/api/v1/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({
+        schoolName: 'Duplicate School',
+        schoolSlug: `dup-${runId}`,
+        adminName: 'Attacker',
+        adminEmail: `attacker-${runId}@example.test`,
+        adminPassword: password,
+      }),
+    });
+    assert.equal(setupDenied.status, 409);
   });
 
   await t.test('blocks parent role from reading school invoices, students, and staff workspaces', async () => {

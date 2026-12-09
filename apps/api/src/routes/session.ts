@@ -1,11 +1,12 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../db.js';
-import { requireAuth } from '../authz.js';
+import { requireAuth, type RoleCode } from '../authz.js';
 import { env } from '../env.js';
+import { createInitialSchool, initialSetupSchema, isInitialSetupRequired } from '../lib/initial-setup.js';
 import { sendPasswordResetEmail } from '../lib/password-reset-mail.js';
 
 export const sessionRouter = Router();
@@ -13,11 +14,53 @@ const loginSchema = z.object({ email: z.string().trim().email().max(254).transfo
 const resetRequestSchema = z.object({ email: z.string().trim().email().max(254).transform((v) => v.toLowerCase()) });
 const resetCompleteSchema = z.object({ token: z.string().length(43), password: z.string().min(14).max(128) });
 const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
+const setupLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: { code: 'RATE_LIMITED', message: 'Please wait before trying again.' } });
 const passwordResetLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { code: 'RATE_LIMITED', message: 'Please wait before trying again.' } });
 const resetRequestAccepted = { message: 'If an active account uses that email, a password reset link will be sent.' };
 const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex');
 // Dummy hash with the same Argon2id parameters so missing-email login requests take constant work.
 const DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+async function establishSession(req: Request, user: { id: string; authVersion: number }, selected?: { schoolId: string; role: RoleCode }) {
+  await new Promise<void>((resolve, reject) => req.session.regenerate((err) => err ? reject(err) : resolve()));
+  req.session.userId = user.id;
+  req.session.authVersion = user.authVersion;
+  req.session.authenticatedAt = Date.now();
+  req.session.lastSeenAt = Date.now();
+  if (selected) {
+    req.session.activeSchoolId = selected.schoolId;
+    req.session.role = selected.role;
+  }
+  req.session.csrfToken = randomBytes(32).toString('base64url');
+  return req.session.csrfToken;
+}
+
+sessionRouter.get('/setup', async (_req, res, next) => {
+  try {
+    const setupRequired = await isInitialSetupRequired();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ setupRequired });
+  } catch (e) { return next(e); }
+});
+
+sessionRouter.post('/setup', setupLimiter, async (req, res, next) => {
+  try {
+    const input = initialSetupSchema.safeParse(req.body);
+    if (!input.success) {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Enter valid school details, email, and a 14+ character password.', requestId: res.locals.requestId });
+    }
+    const { school, user } = await createInitialSchool(input.data);
+    const csrfToken = await establishSession(req, user, { schoolId: school.id, role: 'school_admin' });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(201).json({
+      user: { id: user.id, name: user.name, email: user.email },
+      schools: [{ id: school.id, name: school.name, role: 'school_admin' }],
+      activeSchoolId: school.id,
+      csrfToken,
+      chooseSchool: false,
+    });
+  } catch (e) { return next(e); }
+});
 
 sessionRouter.get('/csrf', (req, res) => {
   const token = randomBytes(32).toString('base64url');
@@ -87,13 +130,8 @@ sessionRouter.post('/login', loginLimiter, async (req, res, next) => {
     if (eligible.length === 0) return res.status(403).json({ code: 'NO_ACTIVE_SCHOOL', message: 'This account has no active school membership.', requestId: res.locals.requestId });
     const selected = input.data.schoolId ? eligible.find((m) => m.schoolId === input.data.schoolId) : eligible.length === 1 ? eligible[0] : undefined;
     if (input.data.schoolId && !selected) return res.status(403).json({ code: 'MEMBERSHIP_REQUIRED', message: 'You do not belong to that school.', requestId: res.locals.requestId });
-    await new Promise<void>((resolve, reject) => req.session.regenerate((err) => err ? reject(err) : resolve()));
-    req.session.userId = user.id;
-    req.session.authVersion = user.authVersion;
-    req.session.authenticatedAt = Date.now(); req.session.lastSeenAt = Date.now();
-    if (selected) { req.session.activeSchoolId = selected.schoolId; req.session.role = selected.role; }
-    req.session.csrfToken = randomBytes(32).toString('base64url');
-    return res.json({ user: { id: user.id, name: user.name, email: user.email }, schools: eligible.map((m) => ({ id: m.schoolId, name: m.school.name, role: m.role })), activeSchoolId: selected?.schoolId ?? null, csrfToken: req.session.csrfToken, chooseSchool: !selected });
+    const csrfToken = await establishSession(req, user, selected);
+    return res.json({ user: { id: user.id, name: user.name, email: user.email }, schools: eligible.map((m) => ({ id: m.schoolId, name: m.school.name, role: m.role })), activeSchoolId: selected?.schoolId ?? null, csrfToken, chooseSchool: !selected });
   } catch (e) { return next(e); }
 });
 

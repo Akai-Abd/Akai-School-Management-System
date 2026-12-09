@@ -1,5 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getCsrfToken } from '../lib/api';
+
+function toSlug(value: string) {
+  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
+async function postAuth(url: string, body: unknown) {
+  const csrf = await getCsrfToken(true);
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+    body: JSON.stringify(body),
+  });
+  const result = (await response.json().catch(() => ({}))) as { message?: string; code?: string; chooseSchool?: boolean; schools?: Array<{ id: string; name: string }> };
+  return { response, result };
+}
 
 export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onToggleTheme: () => void }) {
   const initialToken = new URLSearchParams(window.location.hash.slice(1)).get('resetToken') || '';
@@ -11,25 +27,34 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
   const [busy, setBusy] = useState(false);
   const [schools, setSchools] = useState<Array<{ id: string; name: string }>>([]);
   const [schoolId, setSchoolId] = useState('');
+  const [schoolName, setSchoolName] = useState('');
+  const [schoolSlug, setSchoolSlug] = useState('');
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [adminName, setAdminName] = useState('');
   const [resetToken, setResetToken] = useState(initialToken);
-  const [resetMode, setResetMode] = useState<'login' | 'request' | 'complete'>(initialToken ? 'complete' : 'login');
+  const [resetMode, setResetMode] = useState<'login' | 'request' | 'complete' | 'setup'>(initialToken ? 'complete' : 'login');
+
+  useEffect(() => {
+    if (initialToken) return;
+    let cancelled = false;
+    fetch('/api/v1/auth/setup', { credentials: 'include' })
+      .then(async (r) => (r.ok ? ((await r.json()) as { setupRequired?: boolean }) : null))
+      .then((data) => {
+        if (!cancelled && data?.setupRequired) setResetMode('setup');
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [initialToken]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setMessage('');
     try {
-      const csrf = await getCsrfToken(true);
-      const response = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ email, password, ...(schoolId ? { schoolId } : {}) }),
-      });
-      const result = await response.json();
+      const { response, result } = await postAuth('/api/v1/auth/login', { email, password, ...(schoolId ? { schoolId } : {}) });
       if (!response.ok) throw new Error(result.message || 'Sign in failed.');
       if (result.chooseSchool) {
-        setSchools(result.schools);
+        setSchools(result.schools ?? []);
         setMessageTone('info');
         setMessage('Select the school you want to open, then sign in again.');
       } else {
@@ -43,19 +68,47 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
     }
   }
 
+  async function submitSetup(event: React.FormEvent) {
+    event.preventDefault();
+    setMessage('');
+    if (password !== confirmPassword) {
+      setMessageTone('danger');
+      setMessage('The passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { response, result } = await postAuth('/api/v1/auth/setup', {
+        schoolName,
+        schoolSlug,
+        adminName,
+        adminEmail: email,
+        adminPassword: password,
+      });
+      if (response.status === 409) {
+        setResetMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setMessageTone('info');
+        setMessage('Initial setup is already complete. Sign in below.');
+        return;
+      }
+      if (!response.ok) throw new Error(result.message || 'Could not complete initial setup.');
+      window.location.reload();
+    } catch (e) {
+      setMessageTone('danger');
+      setMessage(e instanceof Error ? e.message : 'Could not complete initial setup.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function requestReset(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setMessage('');
     try {
-      const csrf = await getCsrfToken(true);
-      const response = await fetch('/api/v1/auth/password-reset/request', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ email }),
-      });
-      const result = await response.json();
+      const { response, result } = await postAuth('/api/v1/auth/password-reset/request', { email });
       if (!response.ok) throw new Error(result.message || 'Could not request a reset link.');
       setMessageTone('info');
       setMessage(result.message || 'If an active account uses that email, a reset link will be sent.');
@@ -77,14 +130,7 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
     }
     setBusy(true);
     try {
-      const csrf = await getCsrfToken(true);
-      const response = await fetch('/api/v1/auth/password-reset/complete', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ token: resetToken, password }),
-      });
-      const result = await response.json();
+      const { response, result } = await postAuth('/api/v1/auth/password-reset/complete', { token: resetToken, password });
       if (!response.ok) throw new Error(result.message || 'Could not reset the password.');
       window.history.replaceState({}, '', window.location.pathname);
       setResetToken('');
@@ -111,7 +157,13 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
   }
 
   const heading =
-    resetMode === 'request' ? 'Reset your password' : resetMode === 'complete' ? 'Choose a new password' : 'Sign in to Akai';
+    resetMode === 'setup'
+      ? 'Set up your school'
+      : resetMode === 'request'
+        ? 'Reset your password'
+        : resetMode === 'complete'
+          ? 'Choose a new password'
+          : 'Sign in to Akai';
 
   return (
     <div className="login-shell">
@@ -129,16 +181,63 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
           <span className="brand-mark">a</span>
           <span>akai<span className="brand-dot">.</span></span>
         </div>
-        <div className="eyebrow">{resetMode === 'login' ? 'WELCOME BACK' : 'ACCOUNT RECOVERY'}</div>
+        <div className="eyebrow">{resetMode === 'login' ? 'WELCOME BACK' : resetMode === 'setup' ? 'FIRST-TIME SETUP' : 'ACCOUNT RECOVERY'}</div>
         <h1>{heading}</h1>
         <p>
-          {resetMode === 'request'
-            ? "We'll email a one-time link if an account matches."
-            : resetMode === 'complete'
-              ? 'Choose a new password for your account.'
-              : 'Your school, thoughtfully organised.'}
+          {resetMode === 'setup'
+            ? 'Create your first school workspace and administrator account.'
+            : resetMode === 'request'
+              ? "We'll email a one-time link if an account matches."
+              : resetMode === 'complete'
+                ? 'Choose a new password for your account.'
+                : 'Your school, thoughtfully organised.'}
         </p>
-        {resetMode === 'request' ? (
+        {resetMode === 'setup' ? (
+          <form onSubmit={(event) => void submitSetup(event)}>
+            <label className="form-label" htmlFor="setup-school-name">School name</label>
+            <input
+              id="setup-school-name"
+              className="form-control"
+              type="text"
+              minLength={2}
+              maxLength={160}
+              required
+              value={schoolName}
+              onChange={(e) => {
+                const value = e.target.value;
+                setSchoolName(value);
+                if (!slugEdited) setSchoolSlug(toSlug(value));
+              }}
+            />
+            <label className="form-label mt-3" htmlFor="setup-school-slug">School slug</label>
+            <input
+              id="setup-school-slug"
+              className="form-control"
+              type="text"
+              pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              maxLength={80}
+              required
+              value={schoolSlug}
+              onChange={(e) => {
+                setSlugEdited(e.target.value.length > 0);
+                setSchoolSlug(e.target.value.toLowerCase());
+              }}
+            />
+            <small className="password-hint">Lowercase letters, numbers, and hyphens only.</small>
+            <label className="form-label mt-3" htmlFor="setup-admin-name">Administrator name</label>
+            <input id="setup-admin-name" className="form-control" type="text" autoComplete="name" minLength={2} maxLength={160} required value={adminName} onChange={(e) => setAdminName(e.target.value)} />
+            <label className="form-label mt-3" htmlFor="setup-admin-email">Administrator email</label>
+            <input id="setup-admin-email" className="form-control" type="email" autoComplete="email" maxLength={254} required value={email} onChange={(e) => setEmail(e.target.value)} />
+            <label className="form-label mt-3" htmlFor="setup-admin-password">Password</label>
+            <input id="setup-admin-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <small className="password-hint">Use at least 14 characters.</small>
+            <label className="form-label mt-3" htmlFor="setup-confirm-password">Confirm password</label>
+            <input id="setup-confirm-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+            {message && <div className={`alert alert-${messageTone} mt-3`} role="status">{message}</div>}
+            <button className="btn btn-primary w-100 mt-4" disabled={busy}>{busy ? 'Creating workspace…' : 'Create school & sign in'}</button>
+            <button className="login-text-button" type="button" onClick={() => { setResetMode('login'); setMessage(''); }}>Already set up? Sign in</button>
+          </form>
+        ) : resetMode === 'request' ? (
           <form onSubmit={(event) => void requestReset(event)}>
             <label className="form-label" htmlFor="reset-email">Email address</label>
             <input id="reset-email" className="form-control" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />

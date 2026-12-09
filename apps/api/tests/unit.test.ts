@@ -4,6 +4,7 @@ import { currencyAmountSchema } from '@akai/contracts';
 import { parseTrustProxy } from '../src/lib/http.js';
 import { schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
+import { initialSetupSchema } from '../src/lib/initial-setup.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
   assert.equal(parseTrustProxy(''), false);
@@ -45,4 +46,40 @@ test('parseCsv parses quoted fields, commas, and multiline cells without trailin
     ['ADM,1', 'Ada', 'Lovelace'],
     ['ADM2', 'Grace\nHopper', ''],
   ]);
+});
+
+test('initialSetupSchema normalizes slug/email and enforces 14-char password', () => {
+  const valid = initialSetupSchema.safeParse({
+    schoolName: ' Akai Public School ',
+    schoolSlug: ' Akai-Main ',
+    adminName: ' Ada Lovelace ',
+    adminEmail: 'ADMIN@EXAMPLE.TEST',
+    adminPassword: 'CorrectHorseBatteryStaple14!',
+  });
+  assert.equal(valid.success, true);
+  if (valid.success) {
+    assert.equal(valid.data.schoolSlug, 'akai-main');
+    assert.equal(valid.data.adminEmail, 'admin@example.test');
+  }
+
+  assert.equal(
+    initialSetupSchema.safeParse({
+      schoolName: 'Akai',
+      schoolSlug: 'bad slug!',
+      adminName: 'Ada',
+      adminEmail: 'admin@example.test',
+      adminPassword: 'CorrectHorseBatteryStaple14!',
+    }).success,
+    false,
+  );
+  assert.equal(
+    initialSetupSchema.safeParse({
+      schoolName: 'Akai',
+      schoolSlug: 'akai',
+      adminName: 'Ada',
+      adminEmail: 'admin@example.test',
+      adminPassword: 'too-short',
+    }).success,
+    false,
+  );
 });
