@@ -1156,6 +1156,7 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
     auditLogs: Array<{ id: string; action: string; entityType: string; entityId: string; actorRole: string; createdAt: string; actor: { email: string } | null }>;
   };
   const [data, setData] = useState<ReportData | null>(() => getCachedApi<ReportData>('/api/v1/super-admin/reports') ?? null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const load = useCallback(() => {
     apiGet<ReportData>('/api/v1/super-admin/reports')
@@ -1165,10 +1166,24 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
 
   useEffect(() => { load(); }, [load]);
 
+  const auditLogs = data?.auditLogs ?? [];
+  const selectedSet = new Set(selectedIds);
+  const visibleSelectedIds = auditLogs.filter((a) => selectedSet.has(a.id)).map((a) => a.id);
+  const allSelected = auditLogs.length > 0 && visibleSelectedIds.length === auditLogs.length;
+
+  function toggleSelectAll() {
+    setSelectedIds(allSelected ? [] : auditLogs.map((a) => a.id));
+  }
+
+  function toggleSelectOne(id: string) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
   async function deleteAuditEntry(id: string) {
     if (!window.confirm('Delete this audit log entry permanently?')) return;
     try {
       await writeApi(`/api/v1/super-admin/reports/audit-logs/${id}`, undefined, 'DELETE');
+      setSelectedIds((prev) => prev.filter((item) => item !== id));
       onToast('Audit log entry deleted.');
       load();
     } catch (e) {
@@ -1176,10 +1191,24 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
     }
   }
 
+  async function bulkDeleteAuditLogs() {
+    if (!visibleSelectedIds.length) return;
+    if (!window.confirm(`Permanently delete ${visibleSelectedIds.length} selected audit log entry(s)?`)) return;
+    try {
+      const res = await writeApi<{ data: { deletedCount: number } }>('/api/v1/super-admin/reports/audit-logs/bulk-delete', { ids: visibleSelectedIds });
+      setSelectedIds([]);
+      onToast(`Deleted ${res.data.deletedCount} audit log entry(s).`);
+      load();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Bulk delete failed.', 'danger');
+    }
+  }
+
   async function clearAuditLogs() {
     if (!window.confirm('Permanently delete ALL platform audit log entries?')) return;
     try {
       const res = await writeApi<{ data: { deletedCount: number } }>('/api/v1/super-admin/reports/audit-logs', undefined, 'DELETE');
+      setSelectedIds([]);
       onToast(`Cleared ${res.data.deletedCount} audit log entry(s).`);
       load();
     } catch (e) {
@@ -1207,18 +1236,33 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
       <div className="card-panel">
         <div className="panel-head">
           <h2>Platform Audit Log</h2>
-          {data.auditLogs.length > 0 && (
-            <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void clearAuditLogs()}>
-              Clear Audit Log
-            </button>
+          {auditLogs.length > 0 && (
+            <div className="d-flex gap-2 flex-wrap">
+              <button type="button" className="btn btn-sm btn-danger" disabled={visibleSelectedIds.length === 0} onClick={() => void bulkDeleteAuditLogs()}>
+                {visibleSelectedIds.length > 0 ? `Bulk Delete (${visibleSelectedIds.length})` : 'Bulk Delete'}
+              </button>
+              <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void clearAuditLogs()}>
+                Clear Audit Log
+              </button>
+            </div>
           )}
         </div>
         <div className="table-responsive">
           <table className="table table-sm align-middle">
-            <thead><tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th><th>Action</th></tr></thead>
+            <thead>
+              <tr>
+                <th style={{ width: 32 }}>
+                  <input type="checkbox" className="form-check-input" aria-label="Select all audit logs" checked={allSelected} disabled={!auditLogs.length} onChange={toggleSelectAll} />
+                </th>
+                <th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th><th>Action</th>
+              </tr>
+            </thead>
             <tbody>
-              {data.auditLogs.map((a) => (
+              {auditLogs.map((a) => (
                 <tr key={a.id}>
+                  <td>
+                    <input type="checkbox" className="form-check-input" aria-label={`Select audit log ${a.action}`} checked={selectedSet.has(a.id)} onChange={() => toggleSelectOne(a.id)} />
+                  </td>
                   <td className="small text-secondary">{a.createdAt.slice(0, 19).replace('T', ' ')}</td>
                   <td>{a.actor?.email ?? 'system'}</td>
                   <td>{a.actorRole}</td>
@@ -1231,7 +1275,7 @@ export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?:
                   </td>
                 </tr>
               ))}
-              {!data.auditLogs.length && <tr><td colSpan={6} className="text-center text-secondary py-3">No audit log entries.</td></tr>}
+              {!auditLogs.length && <tr><td colSpan={7} className="text-center text-secondary py-3">No audit log entries.</td></tr>}
             </tbody>
           </table>
         </div>

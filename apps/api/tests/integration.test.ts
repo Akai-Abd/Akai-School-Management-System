@@ -563,17 +563,32 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     });
     assert.equal(sessionAfterDel.status, 401);
 
-    // Super Admin can delete individual audit log entries and clear audit logs
+    // Super Admin can delete individual, bulk-selected, and all audit log entries
     const reportsRes = await fetch(`${baseUrl}/api/v1/super-admin/reports`, { headers: { Cookie: saCookie } });
     assert.equal(reportsRes.status, 200);
     const reportsBody = (await reportsRes.json()) as { auditLogs: Array<{ id: string }> };
-    assert.ok(reportsBody.auditLogs.length >= 2);
+    assert.ok(reportsBody.auditLogs.length >= 3);
 
     const delOneLog = await fetch(`${baseUrl}/api/v1/super-admin/reports/audit-logs/${reportsBody.auditLogs[0]!.id}`, {
       method: 'DELETE',
       headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
     });
     assert.equal(delOneLog.status, 200);
+
+    const emptyBulkDel = await fetch(`${baseUrl}/api/v1/super-admin/reports/audit-logs/bulk-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ ids: [] }),
+    });
+    assert.equal(emptyBulkDel.status, 400);
+
+    const bulkDelLogs = await fetch(`${baseUrl}/api/v1/super-admin/reports/audit-logs/bulk-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ ids: [reportsBody.auditLogs[1]!.id] }),
+    });
+    assert.equal(bulkDelLogs.status, 200);
+    assert.equal(((await bulkDelLogs.json()) as { data: { deletedCount: number } }).data.deletedCount, 1);
 
     const clearLogs = await fetch(`${baseUrl}/api/v1/super-admin/reports/audit-logs`, {
       method: 'DELETE',

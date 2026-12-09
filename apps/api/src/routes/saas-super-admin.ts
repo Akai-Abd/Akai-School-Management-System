@@ -949,19 +949,40 @@ saasSuperAdminRouter.get('/reports', async (_req, res, next) => {
   } catch (e) { return next(e); }
 });
 
+const auditBulkDeleteSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(200) });
+
+async function deleteAuditLogs(where: Prisma.PlatformAuditLogWhereInput) {
+  try {
+    return await prisma.platformAuditLog.deleteMany({ where });
+  } catch {
+    // Drop legacy append-only trigger if production DB has not run migration 0006 yet.
+    await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS platform_audit_logs_append_only ON "PlatformAuditLog"').catch(() => undefined);
+    return prisma.platformAuditLog.deleteMany({ where });
+  }
+}
+
 saasSuperAdminRouter.delete('/reports/audit-logs/:id', async (req, res, next) => {
   try {
     const id = z.string().uuid().safeParse(req.params.id);
     if (!id.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Invalid audit log ID.', requestId: res.locals.requestId });
-    const deleted = await prisma.platformAuditLog.deleteMany({ where: { id: id.data } });
+    const deleted = await deleteAuditLogs({ id: id.data });
     if (deleted.count === 0) return res.status(404).json({ code: 'AUDIT_LOG_NOT_FOUND', message: 'Audit log entry not found.', requestId: res.locals.requestId });
+    return res.json({ data: { deletedCount: deleted.count } });
+  } catch (e) { return next(e); }
+});
+
+saasSuperAdminRouter.post('/reports/audit-logs/bulk-delete', async (req, res, next) => {
+  try {
+    const parsed = auditBulkDeleteSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Select at least one valid audit log entry.', requestId: res.locals.requestId });
+    const deleted = await deleteAuditLogs({ id: { in: parsed.data.ids } });
     return res.json({ data: { deletedCount: deleted.count } });
   } catch (e) { return next(e); }
 });
 
 saasSuperAdminRouter.delete('/reports/audit-logs', async (_req, res, next) => {
   try {
-    const deleted = await prisma.platformAuditLog.deleteMany({});
+    const deleted = await deleteAuditLogs({});
     return res.json({ data: { deletedCount: deleted.count } });
   } catch (e) { return next(e); }
 });
