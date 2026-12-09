@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiGet, setCsrfToken, writeApi } from './lib/api';
+import { apiGet, clearApiCache, setCsrfToken, writeApi } from './lib/api';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import {
   CustomersSection,
@@ -69,6 +69,7 @@ export default function App() {
 
   async function logout() {
     await writeApi('/api/v1/auth/logout').catch(() => undefined);
+    clearApiCache();
     setCsrfToken(null);
     setMe(null);
   }

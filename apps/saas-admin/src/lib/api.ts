@@ -2,9 +2,18 @@ const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(
 
 let cachedCsrfToken: string | null = null;
 let pendingCsrfFetch: Promise<string> | null = null;
+const getCache = new Map<string, unknown>();
 
 export function apiUrl(path: string) {
   return `${API_BASE}${path}`;
+}
+
+export function getCachedApi<T>(url: string): T | undefined {
+  return getCache.get(url) as T | undefined;
+}
+
+export function clearApiCache() {
+  getCache.clear();
 }
 
 export function setCsrfToken(token: string | null) {
@@ -30,6 +39,7 @@ export async function apiGet<T>(url: string): Promise<T> {
   const response = await fetch(apiUrl(url), { credentials: 'include' });
   const result = (await response.json().catch(() => ({}))) as { message?: string } & T;
   if (!response.ok) throw new Error(result.message || 'Could not load data.');
+  getCache.set(url, result);
   return result;
 }
 
@@ -59,9 +69,13 @@ export async function writeApi<T = unknown>(
       response = await send(token);
     }
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) {
+    clearApiCache();
+    return undefined as T;
+  }
   const result = (await response.json().catch(() => ({}))) as { message?: string } & T;
   if (!response.ok) throw new Error(result.message || 'The request failed.');
+  clearApiCache();
   return result;
 }
 

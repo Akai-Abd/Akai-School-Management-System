@@ -1,11 +1,16 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type Product } from '@prisma/client';
 import { prisma } from '../db.js';
 
 type DbLike = Prisma.TransactionClient | typeof prisma;
 
+let cachedProduct: Product | null = null;
+let inflightSeed: Promise<Product> | null = null;
+
 /** Ensure baseline SaaS catalog, payment config, and WhatsApp templates exist (idempotent). */
 export async function ensurePlatformDefaults(db: DbLike = prisma) {
-  const product = await db.product.upsert({
+  if (db === prisma && cachedProduct) return cachedProduct;
+  const run = async () => {
+    const product = await db.product.upsert({
     where: { code: 'AKAI' },
     create: {
       code: 'AKAI',
@@ -106,10 +111,19 @@ export async function ensurePlatformDefaults(db: DbLike = prisma) {
     { name: 'akai_expiry_reminder', workflowEvent: 'expiry_reminder', bodyPreview: 'Heads up: your {{planName}} license expires in {{daysLeft}} day(s) on {{expiresAt}}. Renew in your portal or reply RENEW.' },
     { name: 'akai_transfer_update', workflowEvent: 'transfer_update', bodyPreview: 'Your license transfer to {{installationId}} is {{status}}. {{extra}}' },
   ];
-  await db.whatsAppTemplate.createMany({
-    data: templates.map((tpl) => ({ ...tpl, category: 'utility', language: 'en', metaStatus: 'approved' })),
-    skipDuplicates: true,
-  });
+    await db.whatsAppTemplate.createMany({
+      data: templates.map((tpl) => ({ ...tpl, category: 'utility', language: 'en', metaStatus: 'approved' })),
+      skipDuplicates: true,
+    });
 
-  return product;
+    return product;
+  };
+
+  if (db !== prisma) return run();
+  if (!inflightSeed) {
+    inflightSeed = run()
+      .then((product) => { cachedProduct = product; return product; })
+      .finally(() => { inflightSeed = null; });
+  }
+  return inflightSeed;
 }

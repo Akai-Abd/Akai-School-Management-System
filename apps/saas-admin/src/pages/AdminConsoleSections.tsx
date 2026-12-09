@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiGet, formatInr, writeApi } from '../lib/api';
+import { apiGet, formatInr, getCachedApi, writeApi } from '../lib/api';
 
 export interface OverviewData {
   kpis: {
@@ -18,7 +18,7 @@ export interface OverviewData {
 }
 
 export function OverviewSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [data, setData] = useState<OverviewData | null>(null);
+  const [data, setData] = useState<OverviewData | null>(() => getCachedApi<OverviewData>('/api/v1/super-admin/overview') ?? null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -118,7 +118,12 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
     user: { name: string; email: string };
     _count: { orders: number; licenses: number };
     subscriptions: Array<{ status: string; expiresAt: string | null; plan: { name: string } }>;
-  }>>([]);
+  }>>(() => getCachedApi<{ data: Array<{
+    id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; status: 'active' | 'suspended';
+    user: { name: string; email: string };
+    _count: { orders: number; licenses: number };
+    subscriptions: Array<{ status: string; expiresAt: string | null; plan: { name: string } }>;
+  }> }>('/api/v1/super-admin/customers?q=')?.data ?? []);
 
   const load = useCallback(() => {
     apiGet<{ data: typeof rows }>(`/api/v1/super-admin/customers?q=${encodeURIComponent(q)}`)
@@ -126,7 +131,10 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
       .catch((e: Error) => onToast(e.message, 'danger'));
   }, [q, onToast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const timer = setTimeout(load, q ? 200 : 0);
+    return () => clearTimeout(timer);
+  }, [load, q]);
 
   async function toggleStatus(id: string, current: 'active' | 'suspended') {
     const next = current === 'active' ? 'suspended' : 'active';
@@ -175,13 +183,17 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
 }
 
 export function PlansCouponsSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [products, setProducts] = useState<Array<{ id: string; code: string; name: string }>>([]);
-  const [plans, setPlans] = useState<Array<{
+  type ProductRow = { id: string; code: string; name: string };
+  type PlanRow = {
     id: string; productId: string; code: string; name: string; description: string; billingCycle: string;
     durationDays: number; pricePaise: number; gstRateBps: number; maxActivations: number; features: string[];
     isPublic: boolean; isActive: boolean; _count?: { subscriptions: number };
-  }>>([]);
-  const [coupons, setCoupons] = useState<Array<{ id: string; code: string; discountType: string; discountValue: number; redeemedCount: number; maxRedemptions: number | null; active: boolean }>>([]);
+  };
+  type CouponRow = { id: string; code: string; discountType: string; discountValue: number; redeemedCount: number; maxRedemptions: number | null; active: boolean };
+  const cachedPlans = getCachedApi<{ products: ProductRow[]; plans: PlanRow[] }>('/api/v1/super-admin/plans');
+  const [products, setProducts] = useState<ProductRow[]>(() => cachedPlans?.products ?? []);
+  const [plans, setPlans] = useState<PlanRow[]>(() => cachedPlans?.plans ?? []);
+  const [coupons, setCoupons] = useState<CouponRow[]>(() => getCachedApi<{ data: CouponRow[] }>('/api/v1/super-admin/coupons')?.data ?? []);
   const [showPlanModal, setShowPlanModal] = useState(false);
   const [showCouponModal, setShowCouponModal] = useState(false);
 
@@ -363,10 +375,11 @@ export function PlansCouponsSection({ onToast }: { onToast: (msg: string, tone?:
 }
 
 export function UpiConfigSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [cfg, setCfg] = useState<{
+  type BillingCfg = {
     upiVpa: string; upiPayeeName: string; bankName: string; accountName: string;
     accountNumber: string; ifscCode: string; paymentNote: string; whatsappSupportNumber: string;
-  } | null>(null);
+  };
+  const [cfg, setCfg] = useState<BillingCfg | null>(() => getCachedApi<{ data: BillingCfg }>('/api/v1/super-admin/billing-config')?.data ?? null);
 
   useEffect(() => {
     apiGet<{ data: typeof cfg }>('/api/v1/super-admin/billing-config')
@@ -418,13 +431,14 @@ export function UpiConfigSection({ onToast }: { onToast: (msg: string, tone?: 'i
 }
 
 export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [statusFilter, setStatusFilter] = useState('');
-  const [orders, setOrders] = useState<Array<{
+  type OrderRow = {
     id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string; whatsappNumber: string;
     customer: { companyOrSchoolName: string; user: { email: string } };
     plan: { name: string };
     payments: Array<{ id: string; utrOrReference: string; method: string; status: string }>;
-  }>>([]);
+  };
+  const [statusFilter, setStatusFilter] = useState('');
+  const [orders, setOrders] = useState<OrderRow[]>(() => getCachedApi<{ data: OrderRow[] }>('/api/v1/super-admin/orders')?.data ?? []);
   const [confirmingOrder, setConfirmingOrder] = useState<(typeof orders)[number] | null>(null);
 
   const load = useCallback(() => {
@@ -529,39 +543,51 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
 }
 
 export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [q, setQ] = useState('');
-  const [licenses, setLicenses] = useState<Array<{
+  type LicenseRow = {
     id: string; licenseNumber: string; installationId: string; status: string; issueType: string;
     issuedAt: string; expiresAt: string; licenseKey: string;
     customer: { id: string; companyOrSchoolName: string; whatsappNumber: string };
     plan: { id: string; name: string };
-  }>>([]);
-  const [transfers, setTransfers] = useState<Array<{
+  };
+  type TransferRow = {
     id: string; oldInstallationId: string; newInstallationId: string; policy: string; status: string; requestedVia: string; createdAt: string;
     customer: { companyOrSchoolName: string };
-  }>>([]);
-  const [customers, setCustomers] = useState<Array<{ id: string; companyOrSchoolName: string }>>([]);
-  const [plans, setPlans] = useState<Array<{ id: string; name: string }>>([]);
+  };
+  const [q, setQ] = useState('');
+  const cachedLicenses = getCachedApi<{ data: LicenseRow[]; transfers: TransferRow[] }>('/api/v1/super-admin/licenses?q=');
+  const [licenses, setLicenses] = useState<LicenseRow[]>(() => cachedLicenses?.data ?? []);
+  const [transfers, setTransfers] = useState<TransferRow[]>(() => cachedLicenses?.transfers ?? []);
+  const [customers, setCustomers] = useState<Array<{ id: string; companyOrSchoolName: string }>>(() => getCachedApi<{ data: Array<{ id: string; companyOrSchoolName: string }> }>('/api/v1/super-admin/customers')?.data ?? []);
+  const [plans, setPlans] = useState<Array<{ id: string; name: string }>>(() => getCachedApi<{ plans: Array<{ id: string; name: string }> }>('/api/v1/super-admin/plans')?.plans ?? []);
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    Promise.all([
-      apiGet<{ data: typeof licenses; transfers: typeof transfers }>(`/api/v1/super-admin/licenses?q=${encodeURIComponent(q)}`),
-      apiGet<{ data: typeof customers }>('/api/v1/super-admin/customers'),
-      apiGet<{ plans: typeof plans }>('/api/v1/super-admin/plans'),
-    ])
-      .then(([l, c, p]) => {
+    apiGet<{ data: typeof licenses; transfers: typeof transfers }>(`/api/v1/super-admin/licenses?q=${encodeURIComponent(q)}`)
+      .then((l) => {
         setLicenses(l.data || []);
         setTransfers(l.transfers || []);
-        setCustomers(c.data || []);
-        setPlans(p.plans || []);
       })
       .catch((e: Error) => onToast(e.message, 'danger'));
   }, [q, onToast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const timer = setTimeout(load, q ? 200 : 0);
+    return () => clearTimeout(timer);
+  }, [load, q]);
+
+  useEffect(() => {
+    Promise.all([
+      apiGet<{ data: typeof customers }>('/api/v1/super-admin/customers'),
+      apiGet<{ plans: typeof plans }>('/api/v1/super-admin/plans'),
+    ])
+      .then(([c, p]) => {
+        setCustomers(c.data || []);
+        setPlans(p.plans || []);
+      })
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [onToast]);
 
   async function issueKey(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -733,9 +759,12 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
 }
 
 export function WhatsAppSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [cfg, setCfg] = useState<{ phoneNumberId: string; wabaId: string; hasAccessToken: boolean; hasVerifyToken: boolean; hasWebhookSecret: boolean; reminderDays: number[]; autoIssueOnInstallId: boolean; supportNumber: string } | null>(null);
-  const [templates, setTemplates] = useState<Array<{ id: string; name: string; workflowEvent: string; bodyPreview: string; metaStatus: string }>>([]);
-  const [messages, setMessages] = useState<Array<{ id: string; direction: string; toOrFromNumber: string; body: string; status: string; templateName: string | null; createdAt: string; errorMessage: string | null }>>([]);
+  type WaCfg = { phoneNumberId: string; wabaId: string; hasAccessToken: boolean; hasVerifyToken: boolean; hasWebhookSecret: boolean; reminderDays: number[]; autoIssueOnInstallId: boolean; supportNumber: string };
+  type WaTpl = { id: string; name: string; workflowEvent: string; bodyPreview: string; metaStatus: string };
+  type WaMsg = { id: string; direction: string; toOrFromNumber: string; body: string; status: string; templateName: string | null; createdAt: string; errorMessage: string | null };
+  const [cfg, setCfg] = useState<WaCfg | null>(() => getCachedApi<{ data: WaCfg }>('/api/v1/super-admin/whatsapp/config')?.data ?? null);
+  const [templates, setTemplates] = useState<WaTpl[]>(() => getCachedApi<{ data: WaTpl[] }>('/api/v1/super-admin/whatsapp/templates')?.data ?? []);
+  const [messages, setMessages] = useState<WaMsg[]>(() => getCachedApi<{ data: WaMsg[] }>('/api/v1/super-admin/whatsapp/messages')?.data ?? []);
 
   const load = useCallback(() => {
     Promise.all([
@@ -888,10 +917,11 @@ export function WhatsAppSection({ onToast }: { onToast: (msg: string, tone?: 'in
 }
 
 export function ReportsAuditSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
-  const [data, setData] = useState<{
+  type ReportData = {
     planBreakdown: Array<{ id: string; name: string; code: string; _count: { subscriptions: number; orders: number; licenses: number } }>;
     auditLogs: Array<{ id: string; action: string; entityType: string; entityId: string; actorRole: string; createdAt: string; actor: { email: string } | null }>;
-  } | null>(null);
+  };
+  const [data, setData] = useState<ReportData | null>(() => getCachedApi<ReportData>('/api/v1/super-admin/reports') ?? null);
 
   useEffect(() => {
     apiGet<typeof data>('/api/v1/super-admin/reports')

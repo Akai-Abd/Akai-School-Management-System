@@ -33,28 +33,29 @@ saasSuperAdminRouter.get('/overview', async (_req, res, next) => {
     await ensurePlatformDefaults();
     const now = new Date();
     const soon = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
-    const [
-      totalCustomers,
-      totalSubscriptions,
-      activeSubscriptions,
-      expiredSubscriptions,
-      pendingOrders,
-      paidOrders,
-      revenueAgg,
-      licensesIssued,
-      licenseTransfers,
-      expiringSoon,
-      pendingPayments,
-    ] = await Promise.all([
-      prisma.customer.count(),
-      prisma.saaSSubscription.count(),
-      prisma.saaSSubscription.count({ where: { status: 'active', expiresAt: { gt: now } } }),
-      prisma.saaSSubscription.count({ where: { OR: [{ status: 'expired' }, { status: 'active', expiresAt: { lte: now } }] } }),
-      prisma.saaSOrder.count({ where: { status: 'payment_pending' } }),
-      prisma.saaSOrder.count({ where: { status: 'paid' } }),
-      prisma.saaSOrder.aggregate({ where: { status: 'paid' }, _sum: { totalPaise: true } }),
-      prisma.license.count(),
-      prisma.licenseTransfer.count(),
+    const [kpiRows, expiringSoon, pendingPayments] = await Promise.all([
+      prisma.$queryRaw<Array<{
+        totalCustomers: number;
+        totalSubscriptions: number;
+        activeSubscriptions: number;
+        expiredSubscriptions: number;
+        pendingPayments: number;
+        successfulPayments: number;
+        totalRevenuePaise: bigint;
+        licensesIssued: number;
+        licenseTransfers: number;
+      }>>`
+        SELECT
+          (SELECT count(*)::int FROM "Customer") AS "totalCustomers",
+          (SELECT count(*)::int FROM "SaaSSubscription") AS "totalSubscriptions",
+          (SELECT count(*)::int FROM "SaaSSubscription" WHERE status = 'active' AND "expiresAt" > ${now}) AS "activeSubscriptions",
+          (SELECT count(*)::int FROM "SaaSSubscription" WHERE status = 'expired' OR (status = 'active' AND "expiresAt" <= ${now})) AS "expiredSubscriptions",
+          (SELECT count(*)::int FROM "SaaSOrder" WHERE status = 'payment_pending') AS "pendingPayments",
+          (SELECT count(*)::int FROM "SaaSOrder" WHERE status = 'paid') AS "successfulPayments",
+          (SELECT coalesce(sum("totalPaise"), 0)::bigint FROM "SaaSOrder" WHERE status = 'paid') AS "totalRevenuePaise",
+          (SELECT count(*)::int FROM "License") AS "licensesIssued",
+          (SELECT count(*)::int FROM "LicenseTransfer") AS "licenseTransfers"
+      `,
       prisma.saaSSubscription.findMany({
         where: { status: 'active', expiresAt: { gt: now, lte: soon } },
         include: { customer: true, plan: true },
@@ -69,17 +70,11 @@ saasSuperAdminRouter.get('/overview', async (_req, res, next) => {
       }),
     ]);
 
+    const row = kpiRows[0]!;
     return res.json({
       kpis: {
-        totalCustomers,
-        totalSubscriptions,
-        activeSubscriptions,
-        expiredSubscriptions,
-        pendingPayments: pendingOrders,
-        successfulPayments: paidOrders,
-        totalRevenuePaise: revenueAgg._sum.totalPaise ?? 0,
-        licensesIssued,
-        licenseTransfers,
+        ...row,
+        totalRevenuePaise: Number(row.totalRevenuePaise),
       },
       expiringSoon,
       pendingPayments,

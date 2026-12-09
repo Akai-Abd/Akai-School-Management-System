@@ -247,20 +247,28 @@ sessionRouter.post('/login', loginLimiter, async (req, res, next) => {
   } catch (e) { return next(e); }
 });
 
-sessionRouter.get('/me', requireAuth, async (req, res, next) => {
+sessionRouter.get('/me', async (req, res, next) => {
+  if (!req.session.userId) return res.status(401).json({ code: 'AUTH_REQUIRED', message: 'Sign in to continue.', requestId: res.locals.requestId });
   try {
     const user = await prisma.user.findUnique({
-      where: { id: req.session.userId! },
+      where: { id: req.session.userId },
       select: {
         id: true,
         name: true,
         email: true,
+        status: true,
+        authVersion: true,
         platformRole: true,
         customerProfile: { select: { id: true, companyOrSchoolName: true, whatsappNumber: true, status: true } },
         memberships: { where: { active: true }, select: { schoolId: true, role: true, school: { select: { name: true, status: true } } } },
       },
     });
-    if (!user) return res.status(401).json({ code: 'SESSION_REVOKED', message: 'Sign in again.', requestId: res.locals.requestId });
+    if (!user || user.status !== 'active' || user.authVersion !== req.session.authVersion) {
+      await new Promise<void>((resolve) => req.session.destroy(() => resolve()));
+      res.clearCookie('akai.sid', getSessionCookieOptions());
+      return res.status(401).json({ code: 'SESSION_REVOKED', message: 'Your session is no longer valid. Sign in again.', requestId: res.locals.requestId });
+    }
+    req.session.platformRole = (user.platformRole as RoleCode | null) ?? null;
     const schools = user.memberships
       .filter((membership) => membership.school.status === 'active')
       .map((membership) => ({ id: membership.schoolId, name: membership.school.name, role: membership.role }));
