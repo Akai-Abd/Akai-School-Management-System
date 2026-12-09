@@ -5,7 +5,7 @@ import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../db.js';
 import { requireAuth, type RoleCode } from '../authz.js';
-import { env } from '../env.js';
+import { env, getSessionCookieOptions } from '../env.js';
 import { createInitialSchool, initialSetupSchema, isInitialSetupRequired } from '../lib/initial-setup.js';
 import { sendPasswordResetEmail } from '../lib/password-reset-mail.js';
 import { ensurePlatformDefaults } from '../saas/platform-seed.js';
@@ -293,6 +293,6 @@ sessionRouter.post('/switch-school', requireAuth, async (req, res, next) => {
 
 sessionRouter.post('/logout', requireAuth, async (req, res) => {
   await new Promise<void>((resolve) => req.session.destroy(() => resolve()));
-  res.clearCookie('akai.sid', { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+  res.clearCookie('akai.sid', getSessionCookieOptions());
   return res.status(204).end();
 });

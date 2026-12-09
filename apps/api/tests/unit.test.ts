@@ -17,6 +17,7 @@ import {
 import { buildUpiPaymentUri } from '../src/saas/upi-billing.js';
 import { verifyMetaWebhookSignature } from '../src/saas/whatsapp-service.js';
 import { createHmac } from 'node:crypto';
+import { getSessionCookieOptions } from '../src/env.js';
 import { parseTrustProxy } from '../src/lib/http.js';
 import { extractUpcomingEvents, schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
@@ -250,4 +251,18 @@ test('Meta WhatsApp webhook signature verification enforces exact HMAC-SHA256', 
   assert.equal(verifyMetaWebhookSignature(payload, validSig, secret), true);
   assert.equal(verifyMetaWebhookSignature(payload, 'sha256=deadbeef', secret), false);
   assert.equal(verifyMetaWebhookSignature(payload, undefined, secret), false);
+});
+
+test('getSessionCookieOptions switches cleanly between localhost HTTP and Render cross-origin HTTPS', () => {
+  assert.deepEqual(getSessionCookieOptions('development', 'lax', undefined), {
+    httpOnly: true,
+    secure: false,
+    sameSite: 'lax',
+  });
+  assert.deepEqual(getSessionCookieOptions('production', 'none', '.example.com'), {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none',
+    domain: '.example.com',
+  });
 });

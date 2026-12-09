@@ -11,7 +11,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { env, corsOrigins } from './env.js';
+import { env, corsOrigins, getSessionCookieOptions } from './env.js';
 import { parseTrustProxy } from './lib/http.js';
 import { createHealthRouter } from './routes/health.js';
 import { sessionRouter } from './routes/session.js';
@@ -89,14 +89,14 @@ export function createApp(redisClient?: Redis) {
     resave: false,
     saveUninitialized: false,
     rolling: true,
-    cookie: { httpOnly: true, secure: env.NODE_ENV === 'production', sameSite: 'lax', maxAge: 12 * 60 * 60 * 1000 },
+    cookie: { ...getSessionCookieOptions(), maxAge: 12 * 60 * 60 * 1000 },
   }));
   apiRouter.use((req, res, next) => {
     if (!req.session.userId) return next();
     const now = Date.now();
     if ((req.session.lastSeenAt && now - req.session.lastSeenAt > 30 * 60_000) || (req.session.authenticatedAt && now - req.session.authenticatedAt > 12 * 60 * 60_000)) {
       return req.session.destroy(() => {
-        res.clearCookie('akai.sid', { httpOnly: true, sameSite: 'lax', secure: env.NODE_ENV === 'production' });
+        res.clearCookie('akai.sid', getSessionCookieOptions());
         res.status(401).json({ code: 'SESSION_EXPIRED', message: 'Your session expired. Sign in again.', requestId: res.locals.requestId });
       });
     }

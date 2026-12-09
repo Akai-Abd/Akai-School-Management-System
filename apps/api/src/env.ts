@@ -11,6 +11,8 @@ const envSchema = z.object({
   PUBLIC_APP_URL: z.string().url().optional(),
   PUBLIC_ADMIN_URL: z.string().url().optional(),
   CORS_ORIGINS: z.string().default(''),
+  COOKIE_SAMESITE: z.enum(['lax', 'none']).default('lax'),
+  COOKIE_DOMAIN: z.string().trim().transform((v) => (v === '' ? undefined : v)).optional(),
   TRUSTED_PROXY_CIDRS: z.string().default(''),
   SMTP_HOST: z.string().trim().min(1).optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
@@ -36,6 +38,9 @@ const envSchema = z.object({
   if ((value.NODE_ENV === 'production' || value.NODE_ENV === 'staging') && value.WHATSAPP_PROVIDER === 'meta' && !value.WHATSAPP_ENCRYPTION_KEY) {
     ctx.addIssue({ code: 'custom', message: 'WHATSAPP_ENCRYPTION_KEY is required when WHATSAPP_PROVIDER=meta in staging/production.' });
   }
+  if (value.NODE_ENV === 'development' && value.COOKIE_SAMESITE === 'none') {
+    ctx.addIssue({ code: 'custom', message: 'COOKIE_SAMESITE=none requires HTTPS (staging or production).' });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -48,3 +53,13 @@ export const env = { ...parsed.data, PUBLIC_APP_URL: publicAppUrl };
 const configuredOrigins = (parsed.data.CORS_ORIGINS || publicAppUrl).split(',').map((x) => x.trim()).filter(Boolean);
 if (parsed.data.PUBLIC_ADMIN_URL) configuredOrigins.push(parsed.data.PUBLIC_ADMIN_URL);
 export const corsOrigins = new Set(configuredOrigins);
+
+export function getSessionCookieOptions(nodeEnv = env.NODE_ENV, sameSite = env.COOKIE_SAMESITE, domain = env.COOKIE_DOMAIN) {
+  const isSecure = nodeEnv === 'production' || nodeEnv === 'staging';
+  return {
+    httpOnly: true as const,
+    secure: isSecure,
+    sameSite: (isSecure ? sameSite : 'lax') as 'lax' | 'none',
+    ...(domain ? { domain } : {}),
+  };
+}

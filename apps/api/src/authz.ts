@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { prisma } from './db.js';
+import { getSessionCookieOptions } from './env.js';
 
 export type RoleCode =
   | 'super_admin'
@@ -22,7 +23,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     const user = await prisma.user.findUnique({ where: { id: req.session.userId }, select: { status: true, authVersion: true, platformRole: true } });
     if (!user || user.status !== 'active' || user.authVersion !== req.session.authVersion) {
       await new Promise<void>((resolve) => req.session.destroy(() => resolve()));
-      res.clearCookie('akai.sid', { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+      res.clearCookie('akai.sid', getSessionCookieOptions());
       return res.status(401).json({ code: 'SESSION_REVOKED', message: 'Your session is no longer valid. Sign in again.', requestId: res.locals.requestId });
     }
     req.session.platformRole = (user.platformRole as RoleCode | null) ?? null;
