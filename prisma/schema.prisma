@@ -59,14 +59,25 @@ enum InvoiceStatus {
 }
 
 model School {
-  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name           String           @db.VarChar(160)
-  slug           String           @unique @db.VarChar(80)
-  status         SchoolStatus     @default(active)
-  timezone       String           @default("Asia/Kolkata") @db.VarChar(64)
-  currency       String           @default("INR") @db.Char(3)
-  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
-  updatedAt      DateTime         @updatedAt @db.Timestamptz(6)
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String           @db.VarChar(160)
+  slug            String           @unique @db.VarChar(80)
+  status          SchoolStatus     @default(active)
+  timezone        String           @default("Asia/Kolkata") @db.VarChar(64)
+  currency        String           @default("INR") @db.Char(3)
+  board           String?          @db.VarChar(80)
+  affiliationCode String?          @db.VarChar(80)
+  principalName   String?          @db.VarChar(160)
+  contactEmail    String?          @db.VarChar(254)
+  contactPhone    String?          @db.VarChar(40)
+  address         String?          @db.VarChar(400)
+  academicYear    String           @default("2026-27") @db.VarChar(20)
+  workingDays     String           @default("Mon-Sat") @db.VarChar(20)
+  invoicePrefix   String           @default("INV-") @db.VarChar(12)
+  receiptPrefix   String           @default("RCT-") @db.VarChar(12)
+  receiptNote     String?          @db.VarChar(240)
+  createdAt       DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(6)
   memberships    SchoolMembership[]
   classes        SchoolClass[]
   sections       Section[]

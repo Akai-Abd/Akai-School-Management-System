@@ -21,11 +21,21 @@ export type Me = {
   csrfToken?: string;
 };
 
+export type UpcomingEvent = {
+  id: string;
+  module: string;
+  tab: string;
+  label: string;
+  title: string;
+  date: string;
+};
+
 export type Dashboard = {
   students: number;
   attendance: { present: number; totalMarked: number; percentage: number | null };
   feesToday: string | null;
   classes: number;
+  upcomingEvents?: UpcomingEvent[];
 };
 
 export type SchoolClass = {
@@ -64,6 +74,17 @@ export type SchoolSettings = {
   slug: string;
   timezone: string;
   currency: string;
+  board: string | null;
+  affiliationCode: string | null;
+  principalName: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  address: string | null;
+  academicYear: string;
+  workingDays: 'Mon-Fri' | 'Mon-Sat';
+  invoicePrefix: string;
+  receiptPrefix: string;
+  receiptNote: string | null;
 };
 
 export type WorkspaceKey =

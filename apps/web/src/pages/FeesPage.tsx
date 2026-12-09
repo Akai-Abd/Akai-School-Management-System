@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, writeApi } from '../lib/api';
+import { formatCurrency } from '../lib/format';
 import type { Invoice, InvoiceSummary, Student } from '../types';
 
 const INVOICE_PAGE_SIZE = 50;
 
-export function FeesPage() {
+export function FeesPage({ currency = 'INR' }: { currency?: string }) {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [summary, setSummary] = useState<InvoiceSummary>({ totalInvoices: 0, outstandingTotal: '0.00' });
   const [page, setPage] = useState(1);
@@ -112,7 +113,7 @@ export function FeesPage() {
         <div>
           <h2>Fee desk</h2>
           <p>
-            {summary.totalInvoices} active invoices · ₹{Number(summary.outstandingTotal).toLocaleString('en-IN')} outstanding
+            {summary.totalInvoices} active invoices · {formatCurrency(summary.outstandingTotal, currency)} outstanding
           </p>
         </div>
         <div className="action-pair">
@@ -147,8 +148,8 @@ export function FeesPage() {
                     <small className="d-block text-muted">{invoice.student.admissionNumber}</small>
                   </td>
                   <td>{invoice.dueDate.slice(0, 10)}</td>
-                  <td>₹{Number(invoice.amount).toLocaleString('en-IN')}</td>
-                  <td>₹{due.toLocaleString('en-IN')}</td>
+                  <td>{formatCurrency(invoice.amount, currency)}</td>
+                  <td>{formatCurrency(due, currency)}</td>
                   <td>{invoice.status.replace('_', ' ')}</td>
                 </tr>
               );
@@ -212,7 +213,7 @@ export function FeesPage() {
                 </label>
                 <div className="form-row">
                   <label className="form-label">
-                    Amount (₹)
+                    Amount ({currency})
                     <input name="amount" className="form-control" type="number" min="0.01" step="0.01" required />
                   </label>
                   <label className="form-label">
@@ -225,7 +226,7 @@ export function FeesPage() {
               <>
                 <div className="form-row">
                   <label className="form-label">
-                    Amount (₹)
+                    Amount ({currency})
                     <input name="amount" className="form-control" type="number" min="0.01" step="0.01" required />
                   </label>
                   <label className="form-label">

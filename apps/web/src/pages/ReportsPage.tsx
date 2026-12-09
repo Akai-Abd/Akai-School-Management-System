@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { apiGet } from '../lib/api';
 import { downloadCsv } from '../lib/csv';
+import { formatCurrency } from '../lib/format';
 import type { Dashboard, InvoiceSummary, Student } from '../types';
 import { StatCard } from './StatCard';
 
-export function ReportsPage() {
+export function ReportsPage({ currency = 'INR' }: { currency?: string }) {
   const [data, setData] = useState<Dashboard | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [invoiceSummary, setInvoiceSummary] = useState<InvoiceSummary>({ totalInvoices: 0, outstandingTotal: '0.00' });
@@ -33,9 +34,9 @@ export function ReportsPage() {
       ['Classes', data?.classes ?? 0],
       ['Attendance marked today', data?.attendance.totalMarked ?? 0],
       ['Present today', data?.attendance.present ?? 0],
-      ['Fees collected today (INR)', data?.feesToday ?? '0.00'],
+      [`Fees collected today (${currency})`, data?.feesToday ?? '0.00'],
       ['Active invoices', invoiceSummary.totalInvoices],
-      ['Outstanding invoice balance (INR)', outstanding.toFixed(2)],
+      [`Outstanding invoice balance (${currency})`, outstanding.toFixed(2)],
     ]);
   }
 
@@ -54,8 +55,8 @@ export function ReportsPage() {
       <div className="report-cards">
         <StatCard icon="bi-people" label="Active students" value={String(data?.students ?? '…')} foot={`${data?.classes ?? 0} classes configured`} tone="lavender" />
         <StatCard icon="bi-person-check" label="Attendance marked today" value={String(data?.attendance.totalMarked ?? '…')} foot={`${data?.attendance.present ?? 0} present`} tone="mint" />
-        <StatCard icon="bi-cash-stack" label="Fees collected today" value={data?.feesToday == null ? '—' : `₹${Number(data.feesToday).toLocaleString('en-IN')}`} foot="Staff-recorded payments" tone="peach" />
-        <StatCard icon="bi-receipt" label="Open invoice balance" value={`₹${outstanding.toLocaleString('en-IN')}`} foot={`${invoiceSummary.totalInvoices} invoices`} tone="blue" />
+        <StatCard icon="bi-cash-stack" label="Fees collected today" value={data?.feesToday == null ? '—' : formatCurrency(data.feesToday, currency)} foot="Staff-recorded payments" tone="peach" />
+        <StatCard icon="bi-receipt" label="Open invoice balance" value={formatCurrency(outstanding, currency)} foot={`${invoiceSummary.totalInvoices} invoices`} tone="blue" />
       </div>
       <section className="panel report-table">
         <div className="panel-heading">

@@ -216,19 +216,41 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     });
     assert.equal(payConflict.status, 409);
 
+    const examCreate = await fetch(`${baseUrl}/api/v1/workspaces/examinations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: adminAuth.cookie, 'X-CSRF-Token': adminAuth.csrfToken },
+      body: JSON.stringify({ title: 'Term 1 Exam', fields: { term: 'Term 1', class: 'Grade 1', date: '2099-05-01', status: 'Scheduled' } }),
+    });
+    assert.equal(examCreate.status, 201);
+
     // Dashboard, settings, classes, roster, student search, invoice list, and workspace CRUD
     const dashRes = await fetch(`${baseUrl}/api/v1/school/dashboard`, { headers: { Cookie: adminAuth.cookie } });
     assert.equal(dashRes.status, 200);
-    assert.equal(((await dashRes.json()) as { data: { students: number } }).data.students, 1);
+    const dashBody = (await dashRes.json()) as { data: { students: number; upcomingEvents: Array<{ title: string }> } };
+    assert.equal(dashBody.data.students, 1);
+    assert.equal(dashBody.data.upcomingEvents[0]?.title, 'Term 1 Exam');
 
     const settingsGet = await fetch(`${baseUrl}/api/v1/school/settings`, { headers: { Cookie: adminAuth.cookie } });
     assert.equal(settingsGet.status, 200);
     const settingsPatch = await fetch(`${baseUrl}/api/v1/school/settings`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: adminAuth.cookie, 'X-CSRF-Token': adminAuth.csrfToken },
-      body: JSON.stringify({ timezone: 'UTC' }),
+      body: JSON.stringify({
+        timezone: 'UTC',
+        currency: 'USD',
+        board: 'CBSE',
+        academicYear: '2026-27',
+        workingDays: 'Mon-Fri',
+        invoicePrefix: 'INV26-',
+        receiptPrefix: 'RCT26-',
+        contactEmail: '',
+      }),
     });
     assert.equal(settingsPatch.status, 200);
+    const patchedSettings = (await settingsPatch.json()) as { data: { board: string | null; contactEmail: string | null; invoicePrefix: string } };
+    assert.equal(patchedSettings.data.board, 'CBSE');
+    assert.equal(patchedSettings.data.contactEmail, null);
+    assert.equal(patchedSettings.data.invoicePrefix, 'INV26-');
 
     const classesGet = await fetch(`${baseUrl}/api/v1/academics/classes`, { headers: { Cookie: adminAuth.cookie } });
     assert.equal(classesGet.status, 200);

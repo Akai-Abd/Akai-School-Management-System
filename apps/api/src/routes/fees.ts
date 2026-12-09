@@ -88,8 +88,10 @@ feesRouter.post('/invoices', requireRole('school_admin', 'accountant'), async (r
       }
       const student = await tx.student.findFirst({ where: { id: parsed.data.studentId, schoolId, status: 'active', archivedAt: null }, select: { id: true } });
       if (!student) throw Object.assign(new Error('Student not found.'), { status: 404, code: 'STUDENT_NOT_FOUND' });
-      const sequence = await tx.$queryRaw<Array<{ value: bigint }>>`INSERT INTO "DocumentSequence" (id, "schoolId", kind, prefix, "nextValue", padding, "updatedAt") VALUES (gen_random_uuid(), ${schoolId}::uuid, 'invoice', 'INV-', 1, 6, now()) ON CONFLICT ("schoolId", kind) DO UPDATE SET "nextValue" = "DocumentSequence"."nextValue" + 1, "updatedAt" = now() RETURNING "nextValue" AS value`;
-      const number = `INV-${String(sequence[0]!.value).padStart(6, '0')}`;
+      const school = await tx.school.findUnique({ where: { id: schoolId }, select: { invoicePrefix: true } });
+      const prefix = school?.invoicePrefix || 'INV-';
+      const sequence = await tx.$queryRaw<Array<{ value: bigint }>>`INSERT INTO "DocumentSequence" (id, "schoolId", kind, prefix, "nextValue", padding, "updatedAt") VALUES (gen_random_uuid(), ${schoolId}::uuid, 'invoice', ${prefix}, 1, 6, now()) ON CONFLICT ("schoolId", kind) DO UPDATE SET "nextValue" = "DocumentSequence"."nextValue" + 1, "updatedAt" = now() RETURNING "nextValue" AS value`;
+      const number = `${prefix}${String(sequence[0]!.value).padStart(6, '0')}`;
       const invoice = await tx.invoice.create({ data: { schoolId, studentId: student.id, number, description: parsed.data.description, idempotencyKey, amount: amountDecimal, dueDate: new Date(`${parsed.data.dueDate}T00:00:00.000Z`) } });
       await tx.auditLog.create({ data: { schoolId, actorId: req.session.userId!, action: 'fees.invoice_created', entityType: 'invoice', entityId: invoice.id, metadata: { number, amount: amountDecimal.toString() } } });
       return { invoice, replay: false };
@@ -122,9 +124,11 @@ feesRouter.post('/payments', requireRole('school_admin', 'accountant'), async (r
       const student = lockedStudents[0];
       if (!student) throw Object.assign(new Error('Student not found.'), { status: 404, code: 'STUDENT_NOT_FOUND' });
 
+      const school = await tx.school.findUnique({ where: { id: schoolId }, select: { receiptPrefix: true } });
+      const prefix = school?.receiptPrefix || 'RCT-';
       const invoices = await tx.invoice.findMany({ where: { schoolId, studentId: student.id, status: { in: ['issued', 'partially_paid'] } }, include: { allocations: { select: { amount: true } } }, orderBy: [{ dueDate: 'asc' }, { number: 'asc' }] });
-      const sequence = await tx.$queryRaw<Array<{ value: bigint }>>`INSERT INTO "DocumentSequence" (id, "schoolId", kind, prefix, "nextValue", padding, "updatedAt") VALUES (gen_random_uuid(), ${schoolId}::uuid, 'receipt', 'RCT-', 1, 6, now()) ON CONFLICT ("schoolId", kind) DO UPDATE SET "nextValue" = "DocumentSequence"."nextValue" + 1, "updatedAt" = now() RETURNING "nextValue" AS value`;
-      const payment = await tx.payment.create({ data: { schoolId, studentId: student.id, receiptNo: `RCT-${String(sequence[0]!.value).padStart(6, '0')}`, amount: amountDecimal, method: parsed.data.method, ...(parsed.data.reference ? { reference: parsed.data.reference } : {}), receivedAt: parsed.data.receivedAt ? new Date(parsed.data.receivedAt) : new Date(), idempotencyKey, createdById: req.session.userId! } });
+      const sequence = await tx.$queryRaw<Array<{ value: bigint }>>`INSERT INTO "DocumentSequence" (id, "schoolId", kind, prefix, "nextValue", padding, "updatedAt") VALUES (gen_random_uuid(), ${schoolId}::uuid, 'receipt', ${prefix}, 1, 6, now()) ON CONFLICT ("schoolId", kind) DO UPDATE SET "nextValue" = "DocumentSequence"."nextValue" + 1, "updatedAt" = now() RETURNING "nextValue" AS value`;
+      const payment = await tx.payment.create({ data: { schoolId, studentId: student.id, receiptNo: `${prefix}${String(sequence[0]!.value).padStart(6, '0')}`, amount: amountDecimal, method: parsed.data.method, ...(parsed.data.reference ? { reference: parsed.data.reference } : {}), receivedAt: parsed.data.receivedAt ? new Date(parsed.data.receivedAt) : new Date(), idempotencyKey, createdById: req.session.userId! } });
 
       let remaining = amountCents;
       for (const invoice of invoices) {

@@ -154,7 +154,7 @@ const workspaceConfigs: Record<
   },
 };
 
-export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
+export function ModuleWorkspace({ moduleKey, currency = 'INR' }: { moduleKey: WorkspaceKey; currency?: string }) {
   const config = workspaceConfigs[moduleKey];
   const [records, setRecords] = useState<WorkspaceRecord[]>([]);
   const [open, setOpen] = useState(false);
@@ -319,7 +319,7 @@ export function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
             <div className="workspace-form-grid">
               {config.fields.map((field) => (
                 <label className={`form-label ${field.type === 'textarea' ? 'wide-field' : ''}`} key={field.key}>
-                  {field.label}
+                  {field.key === 'amount' && moduleKey === 'accounting' ? `Amount (${currency})` : field.label}
                   {field.type === 'select' ? (
                     <select className="form-select" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] ?? '')}>
                       <option value="">Choose…</option>

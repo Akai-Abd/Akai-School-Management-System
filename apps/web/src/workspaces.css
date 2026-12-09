@@ -94,6 +94,22 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
 .breadcrumb-link { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .breadcrumb-link:hover { color: var(--ink); text-decoration: underline; }
 .date-label { font-size: 12px; color: var(--muted); }
+.date-wrap { position: relative; }
+.date-button { border: 1px solid transparent; border-radius: 8px; padding: 6px 10px; background: transparent; cursor: pointer; margin-right: 0; }
+.date-button:hover { background: var(--accent-soft); color: var(--accent-ink); }
+.calendar-menu { position: absolute; z-index: 25; right: 0; top: calc(100% + 8px); width: min(320px, calc(100vw - 32px)); padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.calendar-menu-head { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px 8px; border-bottom: 1px solid var(--line); }
+.calendar-menu-head b { font-size: 13px; color: var(--ink); }
+.calendar-menu-head small { font-size: 11px; color: var(--muted); }
+.calendar-menu-list { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; }
+.calendar-menu-item, .event-row { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; text-align: left; color: var(--ink); border-radius: 8px; padding: 7px 8px; }
+.calendar-menu-item:hover, .event-row:hover { background: var(--surface-soft); }
+.calendar-menu-item > span, .event-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.calendar-menu-item b, .event-copy b { font-size: 12px; color: var(--ink); }
+.calendar-menu-item small, .event-copy small { font-size: 11px; color: var(--muted); }
+.calendar-menu-item > i, .event-row > i { margin-left: auto; color: var(--muted); font-size: 12px; }
+.calendar-menu-empty { font-size: 12px; color: var(--muted); margin: 10px 6px 4px; }
+.event-list { border-top: 1px solid var(--line); padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
 .eyebrow { font-size: 11px; letter-spacing: 1px; }
 .welcome-row h1 { font-size: 30px; color: var(--ink); }
 .welcome-row p { font-size: 15px; }

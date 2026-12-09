@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { currencyAmountSchema } from '@akai/contracts';
 import { parseTrustProxy } from '../src/lib/http.js';
-import { schoolLocalDate } from '../src/lib/date.js';
+import { extractUpcomingEvents, schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
 import { TAB_PATHS, pathToPublicPage, pathToTab, publicPageToPath, tabToPath } from '../../web/src/lib/routes.js';
 import { DEMO_STUDENTS, DEMO_WORKSPACES } from '../../web/src/lib/demo-data.js';
+import { formatCurrency } from '../../web/src/lib/format.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
@@ -121,4 +122,30 @@ test('demo seed covers students and all 10 workspace modules', () => {
   for (const rows of Object.values(DEMO_WORKSPACES)) {
     assert.ok(rows.length >= 2);
   }
+});
+
+test('extractUpcomingEvents filters past dates, sorts ascending, and caps results', () => {
+  const events = extractUpcomingEvents(
+    [
+      { id: '1', module: 'examinations', title: 'Past Exam', fields: { date: '2026-12-01' } },
+      { id: '2', module: 'examinations', title: 'Term 1 Exam', fields: { date: '2026-12-20' } },
+      { id: '3', module: 'messages', title: 'PTM Notice', fields: { publishDate: '2026-12-12' } },
+      { id: '4', module: 'homework', title: 'Math Sheet', fields: { dueDate: '2026-12-10' } },
+    ],
+    '2026-12-09',
+  );
+  assert.deepEqual(
+    events.map((e) => ({ id: e.id, tab: e.tab, date: e.date })),
+    [
+      { id: '4', tab: 'Homework', date: '2026-12-10' },
+      { id: '3', tab: 'Messages', date: '2026-12-12' },
+      { id: '2', tab: 'Examinations', date: '2026-12-20' },
+    ],
+  );
+});
+
+test('formatCurrency formats INR, USD, and falls back for invalid codes', () => {
+  assert.match(formatCurrency(12000, 'INR'), /12,000/);
+  assert.match(formatCurrency(12.5, 'USD'), /\$12\.50/);
+  assert.equal(formatCurrency(99, 'INVALID'), 'INVALID 99.00');
 });

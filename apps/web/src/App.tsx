@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import './workspaces.css';
 import { apiGet, setCsrfToken, writeApi } from './lib/api';
 import { seedAllDemoData } from './lib/demo-data';
+import { formatCurrency } from './lib/format';
 import { pathToTab, tabToPath } from './lib/routes';
 import { AcademicsPage } from './pages/AcademicsPage';
 import { AttendancePage } from './pages/AttendancePage';
@@ -37,12 +38,19 @@ const modules = [
   ['Settings', 'bi-gear'],
 ] as const;
 
-const day = new Intl.DateTimeFormat('en-IN', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-}).format(new Date());
+function formatDayLabel(timezone: string) {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: timezone || 'Asia/Kolkata',
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date());
+  } catch {
+    return new Date().toDateString();
+  }
+}
 
 function workspaceKey(label: string): WorkspaceKey {
   const keys: Record<string, WorkspaceKey> = {
@@ -83,6 +91,9 @@ export default function App() {
   const [logoutError, setLogoutError] = useState('');
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [demoNotice, setDemoNotice] = useState('');
+  const [currency, setCurrency] = useState('INR');
+  const [timezone, setTimezone] = useState('Asia/Kolkata');
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -141,6 +152,16 @@ export default function App() {
     if (active === 'Overview') void loadOverview(me?.activeSchoolId ?? null);
   }, [active, me?.activeSchoolId, loadOverview]);
 
+  useEffect(() => {
+    if (!me?.activeSchoolId) return;
+    apiGet<{ data: { currency?: string; timezone?: string } }>('/api/v1/school/settings')
+      .then((res) => {
+        if (res.data?.currency) setCurrency(res.data.currency.trim());
+        if (res.data?.timezone) setTimezone(res.data.timezone);
+      })
+      .catch(() => undefined);
+  }, [me?.activeSchoolId]);
+
   async function handleSeedAllDemo() {
     setSeedingDemo(true);
     setError('');
@@ -171,10 +192,17 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!profileMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setProfileMenuOpen(false); };
+    if (!profileMenuOpen && !calendarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProfileMenuOpen(false);
+        setCalendarOpen(false);
+      }
+    };
     const onMouseDown = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest('.profile-wrap')) setProfileMenuOpen(false);
+      if (!(e.target instanceof Element)) return;
+      if (!e.target.closest('.profile-wrap')) setProfileMenuOpen(false);
+      if (!e.target.closest('.date-wrap')) setCalendarOpen(false);
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onMouseDown);
@@ -182,7 +210,7 @@ export default function App() {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onMouseDown);
     };
-  }, [profileMenuOpen]);
+  }, [profileMenuOpen, calendarOpen]);
 
   async function logout() {
     setLogoutError('');
@@ -212,6 +240,8 @@ export default function App() {
 
   const school = me.schools.find((item) => item.id === me.activeSchoolId);
   const canSwitchSchool = me.schools.length > 1;
+  const day = formatDayLabel(timezone);
+  const upcomingEvents = dashboard?.upcomingEvents ?? [];
 
   return (
     <div className="app-frame">
@@ -305,7 +335,56 @@ export default function App() {
             <b>{active}</b>
           </div>
           <div className="top-actions">
-            <span className="date-label"><i className="bi bi-calendar3" /> {day}</span>
+            <div className="date-wrap">
+              <button
+                type="button"
+                className="date-label date-button"
+                aria-expanded={calendarOpen}
+                aria-label="Open school calendar and upcoming events"
+                onClick={() => {
+                  const next = !calendarOpen;
+                  setCalendarOpen(next);
+                  if (next && !dashboard) void loadOverview(me?.activeSchoolId ?? null);
+                }}
+              >
+                <i className="bi bi-calendar3" /> {day}
+              </button>
+              {calendarOpen && (
+                <div className="calendar-menu" role="dialog" aria-label="School calendar">
+                  <div className="calendar-menu-head">
+                    <b>{day}</b>
+                    <small>{timezone}</small>
+                  </div>
+                  {upcomingEvents.length ? (
+                    <div className="calendar-menu-list">
+                      {upcomingEvents.map((ev) => (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          className="calendar-menu-item"
+                          onClick={() => { setCalendarOpen(false); navigate(ev.tab); }}
+                        >
+                          <span>
+                            <b>{ev.title}</b>
+                            <small>{ev.label} · {ev.date}</small>
+                          </span>
+                          <i className="bi bi-arrow-right" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="calendar-menu-empty">No upcoming dated events yet.</p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-light btn-sm w-100 mt-2"
+                    onClick={() => { setCalendarOpen(false); navigate('Examinations'); }}
+                  >
+                    Plan in Examinations
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               className="theme-toggle"
               type="button"
@@ -347,7 +426,7 @@ export default function App() {
                 <StatCard
                   icon="bi-cash-stack"
                   label="Fees collected"
-                  value={!dashboard ? '…' : dashboard.feesToday == null ? '—' : `₹${Number(dashboard.feesToday).toLocaleString('en-IN')}`}
+                  value={!dashboard ? '…' : dashboard.feesToday == null ? '—' : formatCurrency(dashboard.feesToday, currency)}
                   foot={dashboard?.feesToday == null ? 'Visible to admin & accounts' : 'Recorded offline today'}
                   tone="peach"
                 />
@@ -442,14 +521,39 @@ export default function App() {
                       <h2>Upcoming events</h2>
                       <p>What’s on your school calendar</p>
                     </div>
+                    {upcomingEvents.length > 0 && (
+                      <button onClick={() => navigate('Examinations')} className="text-button">
+                        Plan <i className="bi bi-arrow-right ms-1" />
+                      </button>
+                    )}
                   </div>
-                  <div className="event-empty">
-                    <span className="event-icon"><i className="bi bi-calendar-event" /></span>
-                    <span>
-                      <b>Nothing planned just yet</b>
-                      <small>Use Timetable or Examinations to plan upcoming dates.</small>
-                    </span>
-                  </div>
+                  {upcomingEvents.length ? (
+                    <div className="event-list">
+                      {upcomingEvents.map((ev) => (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          className="event-row"
+                          onClick={() => navigate(ev.tab)}
+                        >
+                          <span className="event-icon"><i className="bi bi-calendar-event" /></span>
+                          <span className="event-copy">
+                            <b>{ev.title}</b>
+                            <small>{ev.label} · {ev.date}</small>
+                          </span>
+                          <i className="bi bi-arrow-up-right ms-auto" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="event-empty">
+                      <span className="event-icon"><i className="bi bi-calendar-event" /></span>
+                      <span>
+                        <b>Nothing planned just yet</b>
+                        <small>Add dates in Examinations, Homework, or Messages.</small>
+                      </span>
+                    </div>
+                  )}
                 </section>
                 <section className="panel simple-panel">
                   <div className="panel-heading">
@@ -477,16 +581,18 @@ export default function App() {
               ) : active === 'Attendance' ? (
                 <AttendancePage />
               ) : active === 'Fees' ? (
-                <FeesPage />
+                <FeesPage currency={currency} />
               ) : active === 'Academics' ? (
                 <AcademicsPage />
               ) : active === 'Reports' ? (
-                <ReportsPage />
+                <ReportsPage currency={currency} />
               ) : active === 'Import & export' ? (
                 <ImportExportPage />
               ) : active === 'Settings' ? (
                 <SettingsPage
-                  onSchoolRenamed={(name) =>
+                  onSettingsSaved={({ name, currency: nextCurrency, timezone: nextTimezone }) => {
+                    setCurrency(nextCurrency);
+                    setTimezone(nextTimezone);
                     setMe((prev) =>
                       prev
                         ? {
@@ -494,13 +600,13 @@ export default function App() {
                             schools: prev.schools.map((item) => (item.id === prev.activeSchoolId ? { ...item, name } : item)),
                           }
                         : prev,
-                    )
-                  }
+                    );
+                  }}
                 />
               ) : active === 'Help' ? (
                 <HelpPage onNavigate={navigate} />
               ) : (
-                <ModuleWorkspace moduleKey={workspaceKey(active)} />
+                <ModuleWorkspace moduleKey={workspaceKey(active)} currency={currency} />
               )}
             </div>
           )}

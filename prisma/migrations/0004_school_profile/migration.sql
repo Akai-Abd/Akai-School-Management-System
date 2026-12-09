@@ -1,0 +1,12 @@
+ALTER TABLE "School"
+  ADD COLUMN "board" VARCHAR(80),
+  ADD COLUMN "affiliationCode" VARCHAR(80),
+  ADD COLUMN "principalName" VARCHAR(160),
+  ADD COLUMN "contactEmail" VARCHAR(254),
+  ADD COLUMN "contactPhone" VARCHAR(40),
+  ADD COLUMN "address" VARCHAR(400),
+  ADD COLUMN "academicYear" VARCHAR(20) NOT NULL DEFAULT '2026-27',
+  ADD COLUMN "workingDays" VARCHAR(20) NOT NULL DEFAULT 'Mon-Sat',
+  ADD COLUMN "invoicePrefix" VARCHAR(12) NOT NULL DEFAULT 'INV-',
+  ADD COLUMN "receiptPrefix" VARCHAR(12) NOT NULL DEFAULT 'RCT-',
+  ADD COLUMN "receiptNote" VARCHAR(240);
