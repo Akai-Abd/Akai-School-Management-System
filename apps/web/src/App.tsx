@@ -76,7 +76,7 @@ export default function App() {
   const [active, setActive] = useState('Overview');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [profileMenu, setProfileMenu] = useState<'sidebar' | 'topbar' | null>(null);
   const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [logoutError, setLogoutError] = useState('');
 
@@ -133,11 +133,25 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (!profileMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setProfileMenu(null); };
+    const onMouseDown = (e: MouseEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest('.profile-wrap, .top-avatar-wrap')) setProfileMenu(null);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [profileMenu]);
+
   async function logout() {
     setLogoutError('');
     try {
       await writeApi('/api/v1/auth/logout');
-      setProfileMenuOpen(false);
+      setProfileMenu(null);
       setStudents([]);
       setDashboard(null);
       setCsrfToken(null);
@@ -159,6 +173,19 @@ export default function App() {
 
   const school = me.schools.find((item) => item.id === me.activeSchoolId);
   const canSwitchSchool = me.schools.length > 1;
+
+  const renderProfileMenu = (extraClass = '') => (
+    <div className={`profile-menu ${extraClass}`.trim()}>
+      <div className="profile-menu-copy">
+        <b>{me.user.name}</b>
+        <span>{me.user.email}</span>
+      </div>
+      {logoutError && <div className="profile-menu-error" role="alert">{logoutError}</div>}
+      <button type="button" onClick={() => void logout()}>
+        <i className="bi bi-box-arrow-right" />Sign out
+      </button>
+    </div>
+  );
 
   return (
     <div className="app-frame">
@@ -219,8 +246,8 @@ export default function App() {
             <button
               className="profile"
               type="button"
-              aria-expanded={profileMenuOpen}
-              onClick={() => { setProfileMenuOpen((open) => !open); setLogoutError(''); }}
+              aria-expanded={profileMenu === 'sidebar'}
+              onClick={() => { setProfileMenu((open) => (open === 'sidebar' ? null : 'sidebar')); setLogoutError(''); }}
             >
               <span className="avatar">{me.user.name.slice(0, 1).toUpperCase()}</span>
               <span>
@@ -229,18 +256,7 @@ export default function App() {
               </span>
               <i className="bi bi-three-dots ms-auto" />
             </button>
-            {profileMenuOpen && (
-              <div className="profile-menu">
-                <div className="profile-menu-copy">
-                  <b>{me.user.name}</b>
-                  <span>{me.user.email}</span>
-                </div>
-                {logoutError && <div className="profile-menu-error" role="alert">{logoutError}</div>}
-                <button type="button" onClick={() => void logout()}>
-                  <i className="bi bi-box-arrow-right" />Sign out
-                </button>
-              </div>
-            )}
+            {profileMenu === 'sidebar' && renderProfileMenu()}
           </div>
         </div>
       </aside>
@@ -263,7 +279,18 @@ export default function App() {
               <i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} />
               <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
             </button>
-            <span className="top-avatar">{me.user.name.slice(0, 1).toUpperCase()}</span>
+            <div className="top-avatar-wrap">
+              <button
+                className="top-avatar"
+                type="button"
+                aria-label={`${me.user.name} account menu`}
+                aria-expanded={profileMenu === 'topbar'}
+                onClick={() => { setProfileMenu((open) => (open === 'topbar' ? null : 'topbar')); setLogoutError(''); }}
+              >
+                {me.user.name.slice(0, 1).toUpperCase()}
+              </button>
+              {profileMenu === 'topbar' && renderProfileMenu('top-profile-menu')}
+            </div>
           </div>
         </header>
         <div className="page-wrap">
