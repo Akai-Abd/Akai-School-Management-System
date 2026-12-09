@@ -26,8 +26,6 @@ services:
           property: connectionString
       - key: SESSION_SECRET
         generateValue: true
-      - key: CSRF_SECRET
-        generateValue: true
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

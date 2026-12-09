@@ -17,6 +17,7 @@
     "db:studio": "prisma studio",
     "setup:school": "npm --workspace @akai/api run setup",
     "check:no-gateway": "node scripts/check-no-gateway.mjs",
+    "test": "npm run build:contracts && npm --workspace @akai/api test",
     "start": "npm --workspace @akai/api start"
   },
   "devDependencies": { "concurrently": "^9.1.2", "prisma": "6.19.0", "typescript": "5.9.3" }

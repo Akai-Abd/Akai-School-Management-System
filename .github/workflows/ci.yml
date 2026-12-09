@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_DB: akai_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d akai_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    env:
+      APP_MODE: standalone
+      NODE_ENV: test
+      PORT: 4000
+      DATABASE_URL: postgresql://akai_app:test_app_password@localhost:5432/akai_test?schema=public
+      REDIS_URL: redis://localhost:6379
+      SESSION_SECRET: test-session-secret-with-at-least-32-characters
+      PUBLIC_APP_URL: https://akai.example.test
+      CORS_ORIGINS: https://akai.example.test
+      SMTP_HOST: smtp.example.test
+      SMTP_FROM: no-reply@example.test
+      RUN_INTEGRATION_TESTS: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run check:no-gateway
+
+      - name: Provision least-privilege app role and migrate
+        run: |
+          PGPASSWORD=test_postgres_password psql -h localhost -U postgres -d akai_test -c "CREATE ROLE akai_app WITH LOGIN PASSWORD 'test_app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; GRANT CONNECT ON DATABASE akai_test TO akai_app; GRANT USAGE, CREATE ON SCHEMA public TO akai_app;"
+          npm run db:migrate
+
+      - name: Run unit and integration tests
+        run: npm test

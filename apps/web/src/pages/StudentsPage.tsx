@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useState } from 'react';
+import { apiGet, writeApi } from '../lib/api';
+import type { SchoolClass, Student } from '../types';
+
+const PAGE_SIZE = 25;
+
+export function StudentsPage() {
+  const [students, setStudents] = useState<Student[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [classId, setClassId] = useState('');
+  const [sectionId, setSectionId] = useState('');
+
+  const refresh = useCallback(async (targetPage: number, query: string) => {
+    const params = new URLSearchParams({
+      page: String(targetPage),
+      pageSize: String(PAGE_SIZE),
+      ...(query.trim() ? { q: query.trim() } : {}),
+    });
+    const result = await apiGet<{ data: Student[]; total: number }>(`/api/v1/students?${params.toString()}`);
+    setStudents(result.data || []);
+    setTotal(result.total || 0);
+  }, []);
+
+  useEffect(() => {
+    void refresh(page, search).catch((e: Error) => setMessage(e.message));
+  }, [page, search, refresh]);
+
+  useEffect(() => {
+    apiGet<{ data: SchoolClass[] }>('/api/v1/academics/classes')
+      .then((r) => setClasses(r.data || []))
+      .catch(() => undefined);
+  }, []);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage('');
+    const form = new FormData(event.currentTarget);
+    try {
+      await writeApi('/api/v1/students', {
+        admissionNumber: form.get('admissionNumber'),
+        firstName: form.get('firstName'),
+        lastName: form.get('lastName'),
+        dateOfBirth: form.get('dateOfBirth') || undefined,
+        gender: form.get('gender'),
+        classId,
+        sectionId,
+      });
+      setOpen(false);
+      setClassId('');
+      setSectionId('');
+      setPage(1);
+      await refresh(1, search);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Could not add the student.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  return (
+    <div className="panel student-list">
+      <div className="panel-heading">
+        <div>
+          <h2>Students</h2>
+          <p>{total} active student {total === 1 ? 'record' : 'records'}</p>
+        </div>
+        <button className="btn btn-primary" onClick={() => setOpen(true)}>
+          <i className="bi bi-plus-lg me-2" />Add student
+        </button>
+      </div>
+      <input
+        className="form-control search-input"
+        aria-label="Search students"
+        placeholder="Search by name or admission number"
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+          setPage(1);
+        }}
+      />
+      {message && <div className="alert alert-danger mx-3">{message}</div>}
+      <div className="table-responsive">
+        <table className="table align-middle">
+          <thead>
+            <tr>
+              <th>STUDENT</th>
+              <th>ADMISSION NO.</th>
+              <th>CLASS</th>
+              <th>SECTION</th>
+            </tr>
+          </thead>
+          <tbody>
+            {students.map((s) => (
+              <tr key={s.id}>
+                <td>{s.firstName} {s.lastName}</td>
+                <td>{s.admissionNumber}</td>
+                <td>{s.section?.class.name}</td>
+                <td>{s.section?.name}</td>
+              </tr>
+            ))}
+            {!students.length && (
+              <tr>
+                <td colSpan={4} className="empty-row">No matching students.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {total > PAGE_SIZE && (
+        <div className="table-footer">
+          <span>Page {page} of {totalPages}</span>
+          <div className="action-pair">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
+          </div>
+        </div>
+      )}
+      {open && (
+        <div className="modal-backdrop-custom">
+          <form className="form-dialog" onSubmit={(e) => void submit(e)}>
+            <div className="panel-heading">
+              <div>
+                <h2>Add a student</h2>
+                <p>Enter the student's school record.</p>
+              </div>
+              <button type="button" className="close-button" onClick={() => setOpen(false)} aria-label="Close">
+                <i className="bi bi-x-lg" />
+              </button>
+            </div>
+            <label className="form-label">
+              Admission number
+              <input name="admissionNumber" required className="form-control" maxLength={40} />
+            </label>
+            <div className="form-row">
+              <label className="form-label">
+                First name
+                <input name="firstName" required className="form-control" maxLength={80} />
+              </label>
+              <label className="form-label">
+                Last name
+                <input name="lastName" className="form-control" maxLength={80} />
+              </label>
+            </div>
+            <div className="form-row">
+              <label className="form-label">
+                Class
+                <select
+                  className="form-select"
+                  required
+                  value={classId}
+                  onChange={(e) => {
+                    setClassId(e.target.value);
+                    setSectionId('');
+                  }}
+                >
+                  <option value="">Select class</option>
+                  {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className="form-label">
+                Section
+                <select className="form-select" required value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
+                  <option value="">Select section</option>
+                  {classes.find((c) => c.id === classId)?.sections.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="form-row">
+              <label className="form-label">
+                Date of birth
+                <input name="dateOfBirth" type="date" className="form-control" />
+              </label>
+              <label className="form-label">
+                Gender
+                <select name="gender" className="form-select">
+                  <option value="unspecified">Prefer not to say</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+            </div>
+            <div className="dialog-actions">
+              <button type="button" className="btn btn-light" onClick={() => setOpen(false)}>Cancel</button>
+              <button className="btn btn-primary" disabled={busy || !classes.length}>{busy ? 'Saving…' : 'Save student'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

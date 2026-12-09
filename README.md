@@ -15,7 +15,7 @@ Akai is a greenfield school ERP based on the supplied Production PRD v3.0. The P
 
 Requirements: Node.js 22+, npm, Docker Compose.
 
-1. Copy `.env.example` to `.env` and replace both secrets with independent random values of at least 32 characters.
+1. Copy `.env.example` to `.env` and replace `SESSION_SECRET` with a random value of at least 32 characters.
 2. Start local services with `docker compose up -d`.
 3. Install packages with `npm install`.
 4. Generate the Prisma client and create the initial schema migration: `npm run db:generate`, then `npm run db:baseline`, then `npm run db:migrate`.
@@ -24,7 +24,7 @@ Requirements: Node.js 22+, npm, Docker Compose.
 
 ## Render preview
 
-`render.yaml` defines a free Render Blueprint preview that builds the React app and serves it from the API service. In Render, create a Blueprint from this repository and provide `SMTP_HOST`, `SMTP_FROM`, and the SMTP credentials requested by the setup form. Render supplies the database, Redis-compatible Key Value, and long random session/CSRF secrets.
+`render.yaml` defines a free Render Blueprint preview that builds the React app and serves it from the API service. In Render, create a Blueprint from this repository and provide `SMTP_HOST`, `SMTP_FROM`, and the SMTP credentials requested by the setup form. Render supplies the database, Redis-compatible Key Value, and a long random session secret.
 
 This free configuration is for a temporary preview only. Render may restart free services, erase Key Value data, and expire free PostgreSQL databases; it has no backup guarantee. Do not put real student or school records in it. The application itself also remains a development foundation, not a production release; see [the production-readiness tracker](docs/production-readiness.md).
 

@@ -1,15 +1,16 @@
 import { Router } from 'express';
 import { studentCreateSchema } from '@akai/contracts';
-import { prisma, forTenant } from '../db.js';
+import { forTenant } from '../db.js';
 import { requireAuth, requireRole, requireSchool } from '../authz.js';
 
 export const studentsRouter = Router();
 studentsRouter.use(requireAuth, requireSchool);
-studentsRouter.get('/', async (req, res, next) => {
+
+studentsRouter.get('/', requireRole('school_admin', 'teacher', 'accountant', 'librarian'), async (req, res, next) => {
   try {
     const q = String(req.query.q ?? '').trim().slice(0, 100);
-    const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 25));
-    const page = Math.max(1, Number(req.query.page) || 1);
+    const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(req.query.pageSize)) || 25));
+    const page = Math.min(10_000, Math.max(1, Math.trunc(Number(req.query.page)) || 1));
     const result = await forTenant(req.session.activeSchoolId!, async (tx) => {
       const where = { schoolId: req.session.activeSchoolId!, status: 'active' as const, ...(q ? { OR: [{ firstName: { contains: q, mode: 'insensitive' as const } }, { lastName: { contains: q, mode: 'insensitive' as const } }, { admissionNumber: { contains: q, mode: 'insensitive' as const } }] } : {}) };
       const [rows, total] = await Promise.all([tx.student.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize, include: { section: { include: { class: true } } } }), tx.student.count({ where })]);
@@ -18,6 +19,7 @@ studentsRouter.get('/', async (req, res, next) => {
     return res.json({ data: result.rows, page, pageSize, total: result.total });
   } catch (e) { return next(e); }
 });
+
 studentsRouter.post('/', requireRole('school_admin'), async (req, res, next) => {
   try {
     const input = studentCreateSchema.safeParse(req.body);

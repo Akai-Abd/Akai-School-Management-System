@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export const attendanceStatusSchema = z.enum(['present', 'absent', 'late', 'half_day', 'on_leave', 'excused']);
 export const paymentMethodSchema = z.enum(['cash', 'cheque', 'demand_draft', 'bank_transfer', 'upi', 'card_pos']);
+
+/** Positive currency amount with at most two decimal places (minimum 0.01). */
+export const currencyAmountSchema = z.number()
+  .min(0.01, 'Amount must be at least 0.01.')
+  .max(100_000_000)
+  .refine((value) => Math.abs(Math.round(value * 100) - value * 100) < 1e-6, {
+    message: 'Amount can have at most two decimal places.',
+  });
+
 export const studentCreateSchema = z.object({
   admissionNumber: z.string().trim().min(1).max(40),
   firstName: z.string().trim().min(1).max(80),
@@ -21,7 +30,7 @@ export const attendanceBatchSchema = z.object({
 });
 export const paymentCreateSchema = z.object({
   studentId: z.string().uuid(),
-  amount: z.number().positive().max(100_000_000),
+  amount: currencyAmountSchema,
   method: paymentMethodSchema,
   reference: z.string().trim().max(120).optional(),
   receivedAt: z.string().datetime().optional(),

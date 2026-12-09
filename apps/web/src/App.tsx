@@ -1,227 +1,445 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import './workspaces.css';
+import { apiGet, setCsrfToken, writeApi } from './lib/api';
+import { AcademicsPage } from './pages/AcademicsPage';
+import { AttendancePage } from './pages/AttendancePage';
+import { FeesPage } from './pages/FeesPage';
+import { HelpPage } from './pages/HelpPage';
+import { ImportExportPage } from './pages/ImportExportPage';
+import { LoginPage } from './pages/LoginPage';
+import { ModuleWorkspace } from './pages/ModuleWorkspace';
+import { ReportsPage } from './pages/ReportsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { StatCard } from './pages/StatCard';
+import { StudentsPage } from './pages/StudentsPage';
+import type { Dashboard, Me, Student, WorkspaceKey } from './types';
 
-type Student = { id: string; admissionNumber: string; firstName: string; lastName: string; section?: { name: string; class: { name: string } } };
-type Me = { user: { id: string; name: string; email: string }; schools: Array<{ id: string; name: string; role: string }>; activeSchoolId: string | null; role: string | null };
-type Dashboard = { students: number; attendance: { present: number; totalMarked: number; percentage: number | null }; feesToday: string; classes: number };
 const modules = [
-  ['Overview', 'bi-grid-1x2'], ['Students', 'bi-people'], ['Staff', 'bi-person-badge'], ['Academics', 'bi-mortarboard'], ['Attendance', 'bi-calendar2-check'], ['Timetable', 'bi-calendar3'], ['Examinations', 'bi-journal-check'], ['Homework', 'bi-journal-text'], ['Fees', 'bi-receipt'], ['Accounting', 'bi-calculator'], ['Library', 'bi-book'], ['Transport', 'bi-bus-front'], ['Hostel', 'bi-building'], ['Messages', 'bi-chat-left-text'], ['Reports', 'bi-bar-chart'], ['Website', 'bi-globe2'], ['Import & export', 'bi-arrow-left-right'], ['Settings', 'bi-gear'],
+  ['Overview', 'bi-grid-1x2'],
+  ['Students', 'bi-people'],
+  ['Staff', 'bi-person-badge'],
+  ['Academics', 'bi-mortarboard'],
+  ['Attendance', 'bi-calendar2-check'],
+  ['Timetable', 'bi-calendar3'],
+  ['Examinations', 'bi-journal-check'],
+  ['Homework', 'bi-journal-text'],
+  ['Fees', 'bi-receipt'],
+  ['Accounting', 'bi-calculator'],
+  ['Library', 'bi-book'],
+  ['Transport', 'bi-bus-front'],
+  ['Hostel', 'bi-building'],
+  ['Messages', 'bi-chat-left-text'],
+  ['Reports', 'bi-bar-chart'],
+  ['Website', 'bi-globe2'],
+  ['Import & export', 'bi-arrow-left-right'],
+  ['Settings', 'bi-gear'],
 ] as const;
-const day = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+
+const day = new Intl.DateTimeFormat('en-IN', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+}).format(new Date());
+
+function workspaceKey(label: string): WorkspaceKey {
+  const keys: Record<string, WorkspaceKey> = {
+    Staff: 'staff',
+    Timetable: 'timetable',
+    Examinations: 'examinations',
+    Homework: 'homework',
+    Accounting: 'accounting',
+    Library: 'library',
+    Transport: 'transport',
+    Hostel: 'hostel',
+    Messages: 'messages',
+    Website: 'website',
+  };
+  return keys[label] || 'staff';
+}
+
+function Quick({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
+  return (
+    <button className="quick-action" onClick={onClick}>
+      <span><i className={`bi ${icon}`} /></span>
+      <b>{label}</b>
+      <i className="bi bi-arrow-up-right ms-auto" />
+    </button>
+  );
+}
 
 export default function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('akai-theme');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => (localStorage.getItem('akai-theme') === 'dark' ? 'dark' : 'light'));
   const [me, setMe] = useState<Me | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [active, setActive] = useState('Overview');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.bsTheme = theme;
     localStorage.setItem('akai-theme', theme);
   }, [theme]);
-  const toggleTheme = () => setTheme((current) => current === 'light' ? 'dark' : 'light');
-  useEffect(() => { fetch('/api/v1/auth/me', { credentials: 'include' }).then(async (r) => r.ok ? r.json() : null).then((value) => setMe(value)).catch(() => setMe(null)).finally(() => setLoading(false)); }, []);
-  useEffect(() => { if (!me?.activeSchoolId) return; fetch('/api/v1/students?pageSize=5', { credentials: 'include' }).then(async (r) => { const data = await r.json(); if (!r.ok) throw new Error(data.message || 'Could not load students.'); return data; }).then((data) => setStudents(data.data)).catch((e: Error) => setError(e.message)); }, [me]);
-  useEffect(() => { if (!me?.activeSchoolId) return; fetch('/api/v1/school/dashboard', { credentials: 'include' }).then(async (r) => { const result = await r.json(); if (!r.ok) throw new Error(result.message || 'Could not load school overview.'); return result.data; }).then(setDashboard).catch((e: Error) => setError(e.message)); }, [me]);
+
+  const toggleTheme = () => setTheme((current) => (current === 'light' ? 'dark' : 'light'));
+
+  useEffect(() => {
+    fetch('/api/v1/auth/me', { credentials: 'include' })
+      .then(async (r) => (r.ok ? ((await r.json()) as Me) : null))
+      .then((value) => {
+        setMe(value);
+        setCsrfToken(value?.csrfToken ?? null);
+      })
+      .catch(() => {
+        setMe(null);
+        setCsrfToken(null);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const loadOverview = useCallback(async (activeSchoolId: string | null) => {
+    if (!activeSchoolId) return;
+    setError('');
+    try {
+      const [studentsRes, dashRes] = await Promise.all([
+        apiGet<{ data: Student[] }>('/api/v1/students?pageSize=5'),
+        apiGet<{ data: Dashboard }>('/api/v1/school/dashboard'),
+      ]);
+      setStudents(studentsRes.data || []);
+      setDashboard(dashRes.data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load school overview.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadOverview(me?.activeSchoolId ?? null);
+  }, [me?.activeSchoolId, loadOverview]);
+
+  async function switchSchool(schoolId: string) {
+    setSchoolMenuOpen(false);
+    try {
+      const res = await writeApi<{ activeSchoolId: string; role: string; csrfToken: string }>('/api/v1/auth/switch-school', { schoolId });
+      setCsrfToken(res.csrfToken);
+      setMe((prev) => (prev ? { ...prev, activeSchoolId: res.activeSchoolId, role: res.role } : prev));
+      setActive('Overview');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not switch school.');
+    }
+  }
+
   async function logout() {
     setLogoutError('');
     try {
-      const csrf = await fetch('/api/v1/auth/csrf', { credentials: 'include' }).then((r) => r.json());
-      const response = await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': csrf.csrfToken } });
-      if (!response.ok) throw new Error('Could not sign out. Please try again.');
-      setProfileMenuOpen(false); setStudents([]); setDashboard(null); setMe(null);
-    } catch (error) { setLogoutError(error instanceof Error ? error.message : 'Could not sign out. Please try again.'); }
+      await writeApi('/api/v1/auth/logout');
+      setProfileMenuOpen(false);
+      setStudents([]);
+      setDashboard(null);
+      setCsrfToken(null);
+      setMe(null);
+    } catch (err) {
+      setLogoutError(err instanceof Error ? err.message : 'Could not sign out. Please try again.');
+    }
   }
-  if (loading) return <div className="boot"><span className="spinner-border spinner-border-sm me-2" />Loading Akai…</div>;
-  if (!me) return <Login theme={theme} onToggleTheme={toggleTheme} />;
-  const school = me.schools.find((item) => item.id === me.activeSchoolId);
-  return <div className="app-frame">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">a</span><span>akai<span className="brand-dot">.</span><small> SCHOOL OS</small></span><button className="btn btn-sm side-collapse" aria-label="Collapse menu"><i className="bi bi-layout-sidebar" /></button></div>
-      <button className="school-switch"><span className="school-monogram">{school?.name?.slice(0, 1) || 'A'}</span><span className="school-copy"><b>{school?.name || 'Choose a school'}</b><small>School workspace</small></span><i className="bi bi-chevron-expand ms-auto" /></button>
-      <div className="side-label">WORKSPACE</div>
-      <nav className="module-nav" aria-label="Main navigation">{modules.map(([name, icon]) => <button key={name} onClick={() => setActive(name)} className={`nav-link ${active === name ? 'selected' : ''}`}><i className={`bi ${icon}`} /><span>{name}</span></button>)}</nav>
-      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><i className="bi bi-compass" /></div><b>Need a hand?</b><p>Get started with Akai School.</p><button onClick={() => setActive('Help')}>Open help centre <i className="bi bi-arrow-up-right" /></button></div><div className="profile-wrap"><button className="profile" type="button" aria-expanded={profileMenuOpen} onClick={() => { setProfileMenuOpen((open) => !open); setLogoutError(''); }}><span className="avatar">{me.user.name.slice(0, 1).toUpperCase()}</span><span><b>{me.user.name}</b><small>{me.role?.replace('_', ' ') || 'Member'}</small></span><i className="bi bi-three-dots ms-auto" /></button>{profileMenuOpen && <div className="profile-menu"><div className="profile-menu-copy"><b>{me.user.name}</b><span>{me.user.email}</span></div>{logoutError && <div className="profile-menu-error" role="alert">{logoutError}</div>}<button type="button" onClick={() => void logout()}><i className="bi bi-box-arrow-right" />Sign out</button></div>}</div></div>
-    </aside>
-    <main className="main-content">
-      <header className="topbar"><div className="breadcrumb"><span>School</span><i className="bi bi-chevron-right" /><b>{active}</b></div><div className="top-actions"><span className="date-label"><i className="bi bi-calendar3" /> {day}</span><button className="icon-button" aria-label="Search"><i className="bi bi-search" /></button><button className="icon-button notification" aria-label="Notifications"><i className="bi bi-bell" /></button><button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} /><span>{theme === 'light' ? 'Dark' : 'Light'}</span></button><span className="top-avatar">{me.user.name.slice(0, 1).toUpperCase()}</span></div></header>
-      <div className="page-wrap">
-        {active === 'Overview' ? <>
-          <div className="welcome-row"><div><div className="eyebrow">{day.toLocaleUpperCase('en-IN')}</div><h1>Good morning, {me.user.name.split(' ')[0]} <span>✦</span></h1><p>Here’s what’s happening at your school today.</p></div><button className="btn btn-primary invite-btn"><i className="bi bi-person-plus me-2" />Invite a member</button></div>
-          {error && <div className="alert alert-warning">{error}</div>}
-          <div className="stat-grid">
-            <Stat icon="bi-people" label="Total students" value={dashboard ? dashboard.students.toLocaleString('en-IN') : '…'} foot={`${dashboard?.classes ?? '—'} active classes`} tone="lavender" />
-            <Stat icon="bi-person-check" label="Attendance today" value={dashboard?.attendance.percentage == null ? '—' : `${dashboard.attendance.percentage}%`} foot={dashboard?.attendance.totalMarked ? `${dashboard.attendance.present} of ${dashboard.attendance.totalMarked} marked present` : 'No attendance submitted yet'} tone="mint" />
-            <Stat icon="bi-cash-stack" label="Fees collected" value={dashboard ? `₹${Number(dashboard.feesToday).toLocaleString('en-IN')}` : '…'} foot="Recorded offline today" tone="peach" />
-            <Stat icon="bi-clipboard2-check" label="Pending approvals" value="—" foot="Approval tracking not configured" tone="blue" />
-          </div>
-          <div className="content-grid">
-            <section className="panel roster-panel"><div className="panel-heading"><div><h2>Recently added students</h2><p>Your latest student records</p></div><button onClick={() => setActive('Students')} className="text-button">View all <i className="bi bi-arrow-right ms-1" /></button></div><div className="table-responsive"><table className="table align-middle"><thead><tr><th>STUDENT</th><th>ADMISSION NO.</th><th>CLASS</th><th>STATUS</th></tr></thead><tbody>{students.length ? students.map((student, i) => <tr key={student.id}><td><div className="student-cell"><span className={`student-avatar hue-${i % 4}`}>{student.firstName.slice(0, 1)}</span><span><b>{student.firstName} {student.lastName}</b><small>Student</small></span></div></td><td>{student.admissionNumber}</td><td>{student.section?.class.name} · {student.section?.name}</td><td><span className="status-pill">Active</span></td></tr>) : <tr><td colSpan={4} className="empty-row">No student records to show yet.</td></tr>}</tbody></table></div><div className="table-footer">Showing {students.length} recent records <button onClick={() => setActive('Students')}>Manage students <i className="bi bi-arrow-right ms-1" /></button></div></section>
-            <section className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Daily class overview</p></div><button className="dots-button" aria-label="Attendance menu"><i className="bi bi-three-dots" /></button></div><div className="attendance-empty"><div className="calendar-art"><i className="bi bi-calendar2-check" /><span><i className="bi bi-check-lg" /></span></div><b>Attendance is ready</b><p>Class attendance summaries will appear here once teachers mark today’s register.</p><button onClick={() => setActive('Attendance')} className="btn btn-outline-primary">Open attendance <i className="bi bi-arrow-right ms-1" /></button></div></section>
-          </div>
-          <div className="bottom-grid"><section className="panel simple-panel"><div className="panel-heading"><div><h2>Upcoming events</h2><p>What’s on your school calendar</p></div><button className="text-button">View calendar <i className="bi bi-arrow-right ms-1" /></button></div><div className="event-empty"><span className="event-icon"><i className="bi bi-calendar-event" /></span><span><b>Nothing planned just yet</b><small>Add school events and holidays to keep everyone in sync.</small></span><button className="btn btn-light">Add event</button></div></section><section className="panel simple-panel"><div className="panel-heading"><div><h2>Quick actions</h2><p>Common tasks, right at hand</p></div></div><div className="quick-actions"><Quick icon="bi-person-plus" label="Add student" onClick={() => setActive('Students')} /><Quick icon="bi-calendar2-plus" label="Take attendance" onClick={() => setActive('Attendance')} /><Quick icon="bi-receipt" label="Record fee" onClick={() => setActive('Fees')} /><Quick icon="bi-megaphone" label="Send notice" onClick={() => setActive('Messages')} /></div></section></div>
-        </> : <div className="module-page"><div className="eyebrow">SCHOOL WORKSPACE</div><h1>{active}</h1><p className="module-subtitle">{school?.name || 'Your school'} workspace</p>{active === 'Students' ? <StudentsPage /> : active === 'Attendance' ? <AttendancePage /> : active === 'Fees' ? <FeesPage /> : active === 'Academics' ? <AcademicsPage /> : active === 'Reports' ? <ReportsPage /> : active === 'Import & export' ? <ImportExportPage /> : active === 'Settings' ? <SettingsPage /> : <ModuleWorkspace moduleKey={workspaceKey(active)} />}</div>}
-      </div>
-    </main>
-  </div>;
-}
 
-function Stat({ icon, label, value, foot, tone }: { icon: string; label: string; value: string; foot: string; tone: string }) { return <section className="stat-card"><div className={`stat-icon ${tone}`}><i className={`bi ${icon}`} /></div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-foot">{foot}</div><div className="stat-line" /></section>; }
-function Quick({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) { return <button className="quick-action" onClick={onClick}><span><i className={`bi ${icon}`} /></span><b>{label}</b><i className="bi bi-arrow-up-right ms-auto" /></button>; }
-type SchoolClass = { id: string; name: string; sections: Array<{ id: string; name: string }> };
-type RosterStudent = { id: string; admissionNumber: string; firstName: string; lastName: string; status: 'present' | 'absent' | 'late' | 'half_day' | 'on_leave' | 'excused' };
-type Invoice = { id: string; number: string; description: string; amount: string; dueDate: string; status: string; student: { firstName: string; lastName: string; admissionNumber: string }; paid: string };
-type WorkspaceKey = 'staff' | 'timetable' | 'examinations' | 'homework' | 'accounting' | 'library' | 'transport' | 'hostel' | 'messages' | 'website';
-type WorkspaceField = { key: string; label: string; type?: 'text' | 'email' | 'tel' | 'date' | 'time' | 'number' | 'select' | 'textarea'; required?: boolean; options?: string[]; placeholder?: string };
-type WorkspaceRecord = { id: string; module: string; title: string; fields: Record<string, string | number | boolean>; createdAt: string; updatedAt: string };
-const workspaceConfigs: Record<WorkspaceKey, { heading: string; description: string; addLabel: string; titleLabel: string; columns: Array<{key:string;label:string}>; fields: WorkspaceField[]; note?: string }> = {
-  staff: { heading: 'Staff directory', description: 'Keep school staff contact and role details together.', addLabel: 'Add staff contact', titleLabel: 'Staff member', columns: [{key:'role',label:'ROLE'}, {key:'email',label:'EMAIL'}, {key:'phone',label:'PHONE'}, {key:'status',label:'STATUS'}], fields: [{key:'role',label:'Role or department',required:true}, {key:'email',label:'Work email',type:'email'}, {key:'phone',label:'Phone',type:'tel'}, {key:'status',label:'Status',type:'select',options:['Active','On leave','Inactive'],required:true}] },
-  timetable: { heading: 'Timetable planner', description: 'Record class periods with a day, time, subject and teacher.', addLabel: 'Add period', titleLabel: 'Period title', columns: [{key:'day',label:'DAY'}, {key:'time',label:'TIME'}, {key:'class',label:'CLASS'}, {key:'subject',label:'SUBJECT'}, {key:'teacher',label:'TEACHER'}], fields: [{key:'day',label:'Day',type:'select',options:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],required:true}, {key:'start',label:'Starts',type:'time',required:true}, {key:'end',label:'Ends',type:'time',required:true}, {key:'class',label:'Class and section',required:true}, {key:'subject',label:'Subject',required:true}, {key:'teacher',label:'Teacher'}] },
-  examinations: { heading: 'Examination schedule', description: 'Plan assessment dates and track their preparation status.', addLabel: 'Add examination', titleLabel: 'Examination', columns: [{key:'term',label:'TERM'}, {key:'class',label:'CLASS'}, {key:'date',label:'DATE'}, {key:'status',label:'STATUS'}], fields: [{key:'term',label:'Term or exam type',required:true}, {key:'class',label:'Class',required:true}, {key:'date',label:'Date',type:'date',required:true}, {key:'status',label:'Status',type:'select',options:['Planning','Scheduled','Completed'],required:true}] },
-  homework: { heading: 'Homework planner', description: 'Keep assignment instructions and due dates visible to staff.', addLabel: 'Add assignment', titleLabel: 'Assignment title', columns: [{key:'class',label:'CLASS'}, {key:'subject',label:'SUBJECT'}, {key:'dueDate',label:'DUE DATE'}, {key:'status',label:'STATUS'}], fields: [{key:'class',label:'Class and section',required:true}, {key:'subject',label:'Subject',required:true}, {key:'dueDate',label:'Due date',type:'date',required:true}, {key:'status',label:'Status',type:'select',options:['Draft','Assigned','Closed'],required:true}, {key:'instructions',label:'Instructions',type:'textarea'}] },
-  accounting: { heading: 'Cashbook notes', description: 'Capture simple income and expense notes for the school office.', addLabel: 'Add entry', titleLabel: 'Entry description', columns: [{key:'entryType',label:'TYPE'}, {key:'category',label:'CATEGORY'}, {key:'date',label:'DATE'}, {key:'amount',label:'AMOUNT'}], fields: [{key:'entryType',label:'Entry type',type:'select',options:['Income note','Expense note'],required:true}, {key:'category',label:'Category',required:true}, {key:'date',label:'Date',type:'date',required:true}, {key:'amount',label:'Amount (₹)',type:'number',required:true}, {key:'reference',label:'Reference'}], note:'These notes are not posted to a double-entry ledger or used for statutory accounting.' },
-  library: { heading: 'Library catalogue', description: 'Maintain a simple catalogue of titles and available copies.', addLabel: 'Add book', titleLabel: 'Book title', columns: [{key:'author',label:'AUTHOR'}, {key:'isbn',label:'ISBN'}, {key:'copies',label:'COPIES'}, {key:'status',label:'STATUS'}], fields: [{key:'author',label:'Author',required:true}, {key:'isbn',label:'ISBN'}, {key:'copies',label:'Total copies',type:'number',required:true}, {key:'status',label:'Availability',type:'select',options:['Available','Limited','Unavailable'],required:true}] },
-  transport: { heading: 'Transport routes', description: 'Keep route, vehicle and driver assignment details in one place.', addLabel: 'Add route', titleLabel: 'Route name', columns: [{key:'vehicle',label:'VEHICLE'}, {key:'driver',label:'DRIVER'}, {key:'capacity',label:'CAPACITY'}, {key:'stops',label:'STOPS'}], fields: [{key:'vehicle',label:'Vehicle number',required:true}, {key:'driver',label:'Driver name'}, {key:'capacity',label:'Seat capacity',type:'number'}, {key:'stops',label:'Stops',placeholder:'Separate stops with commas'}] },
-  hostel: { heading: 'Hostel rooms', description: 'Track room capacity, assigned warden and current occupancy.', addLabel: 'Add room', titleLabel: 'Room or building', columns: [{key:'warden',label:'WARDEN'}, {key:'beds',label:'BEDS'}, {key:'occupied',label:'OCCUPIED'}, {key:'status',label:'STATUS'}], fields: [{key:'warden',label:'Warden'}, {key:'beds',label:'Bed capacity',type:'number',required:true}, {key:'occupied',label:'Occupied beds',type:'number',required:true}, {key:'status',label:'Status',type:'select',options:['Open','Full','Maintenance'],required:true}] },
-  messages: { heading: 'Notice drafts', description: 'Prepare notices for review. This workspace saves drafts and does not deliver messages.', addLabel: 'Draft a notice', titleLabel: 'Notice title', columns: [{key:'audience',label:'AUDIENCE'}, {key:'publishDate',label:'PLANNED DATE'}, {key:'status',label:'STATUS'}], fields: [{key:'audience',label:'Audience',type:'select',options:['All school','Staff','Parents','Students'],required:true}, {key:'publishDate',label:'Planned date',type:'date'}, {key:'status',label:'Status',type:'select',options:['Draft','Ready for review'],required:true}, {key:'body',label:'Notice text',type:'textarea',required:true}], note:'No email, SMS, WhatsApp or push delivery is configured.' },
-  website: { heading: 'School website profile', description: 'Keep public-facing school profile details ready for a website connection.', addLabel: 'Add profile detail', titleLabel: 'Profile section', columns: [{key:'tagline',label:'TAGLINE'}, {key:'contact',label:'CONTACT'}, {key:'status',label:'STATUS'}], fields: [{key:'tagline',label:'Short description'}, {key:'contact',label:'Public contact'}, {key:'address',label:'Address',type:'textarea'}, {key:'status',label:'Visibility',type:'select',options:['Draft','Approved'],required:true}], note:'This stores profile content; it does not publish a public website.' },
-};
-function workspaceKey(label: string): WorkspaceKey { const keys: Record<string, WorkspaceKey> = { Staff:'staff', Timetable:'timetable', Examinations:'examinations', Homework:'homework', Accounting:'accounting', Library:'library', Transport:'transport', Hostel:'hostel', Messages:'messages', Website:'website' }; return keys[label] || 'staff'; }
-async function writeApi(url: string, body: unknown, idempotencyKey?: string) {
-  const csrf = await fetch('/api/v1/auth/csrf', { credentials: 'include' }).then((r) => r.json());
-  const response = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf.csrfToken, ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) }, body: JSON.stringify(body) });
-  const result = await response.json(); if (!response.ok) throw new Error(result.message || 'The request could not be saved.'); return result;
-}
-async function patchApi(url: string, body: unknown) {
-  const csrf = await fetch('/api/v1/auth/csrf', { credentials: 'include' }).then((r) => r.json());
-  const response = await fetch(url, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf.csrfToken }, body: JSON.stringify(body) });
-  const result = await response.json(); if (!response.ok) throw new Error(result.message || 'The request could not be saved.'); return result;
-}
-function StudentsPage() {
-  const [students, setStudents] = useState<Student[]>([]); const [classes, setClasses] = useState<SchoolClass[]>([]); const [search, setSearch] = useState(''); const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [classId, setClassId] = useState(''); const [sectionId, setSectionId] = useState('');
-  async function refresh() { const result = await fetch('/api/v1/students?pageSize=100', { credentials: 'include' }).then((r) => r.json()); setStudents(result.data || []); }
-  useEffect(() => { void refresh().catch((e: Error) => setMessage(e.message)); fetch('/api/v1/academics/classes', { credentials: 'include' }).then((r) => r.json()).then((r) => setClasses(r.data || [])).catch(() => undefined); }, []);
-  const filtered = students.filter((s) => `${s.firstName} ${s.lastName} ${s.admissionNumber}`.toLowerCase().includes(search.toLowerCase()));
-  async function submit(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); setMessage(''); const form = new FormData(event.currentTarget); try { await writeApi('/api/v1/students', { admissionNumber: form.get('admissionNumber'), firstName: form.get('firstName'), lastName: form.get('lastName'), dateOfBirth: form.get('dateOfBirth') || undefined, gender: form.get('gender'), classId, sectionId }); setOpen(false); await refresh(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not add the student.'); } finally { setBusy(false); } }
-  return <div className="panel student-list"><div className="panel-heading"><div><h2>Students</h2><p>{students.length} active student records</p></div><button className="btn btn-primary" onClick={() => setOpen(true)}><i className="bi bi-plus-lg me-2" />Add student</button></div><input className="form-control search-input" aria-label="Search students" placeholder="Search by name or admission number" value={search} onChange={(event) => setSearch(event.target.value)} />{message && <div className="alert alert-danger mx-3">{message}</div>}<div className="table-responsive"><table className="table align-middle"><thead><tr><th>STUDENT</th><th>ADMISSION NO.</th><th>CLASS</th><th>SECTION</th></tr></thead><tbody>{filtered.map((s) => <tr key={s.id}><td>{s.firstName} {s.lastName}</td><td>{s.admissionNumber}</td><td>{s.section?.class.name}</td><td>{s.section?.name}</td></tr>)}{!filtered.length && <tr><td colSpan={4} className="empty-row">No matching students.</td></tr>}</tbody></table></div>{open && <div className="modal-backdrop-custom"><form className="form-dialog" onSubmit={submit}><div className="panel-heading"><div><h2>Add a student</h2><p>Enter the student's school record.</p></div><button type="button" className="close-button" onClick={() => setOpen(false)} aria-label="Close"><i className="bi bi-x-lg" /></button></div><label className="form-label">Admission number<input name="admissionNumber" required className="form-control" maxLength={40} /></label><div className="form-row"><label className="form-label">First name<input name="firstName" required className="form-control" maxLength={80} /></label><label className="form-label">Last name<input name="lastName" className="form-control" maxLength={80} /></label></div><div className="form-row"><label className="form-label">Class<select className="form-select" required value={classId} onChange={(e) => { setClassId(e.target.value); setSectionId(''); }}><option value="">Select class</option>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="form-label">Section<select className="form-select" required value={sectionId} onChange={(e) => setSectionId(e.target.value)}><option value="">Select section</option>{classes.find((c) => c.id === classId)?.sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label></div><div className="form-row"><label className="form-label">Date of birth<input name="dateOfBirth" type="date" className="form-control" /></label><label className="form-label">Gender<select name="gender" className="form-select"><option value="unspecified">Prefer not to say</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label></div><div className="dialog-actions"><button type="button" className="btn btn-light" onClick={() => setOpen(false)}>Cancel</button><button className="btn btn-primary" disabled={busy || !classes.length}>{busy ? 'Saving…' : 'Save student'}</button></div></form></div>}</div>;
-}
-function AcademicsPage() {
-  const [classes, setClasses] = useState<SchoolClass[]>([]); const [open, setOpen] = useState(false); const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
-  async function refresh() { const response = await fetch('/api/v1/academics/classes', { credentials: 'include' }); const result = await response.json(); if (!response.ok) throw new Error(result.message); setClasses(result.data || []); }
-  useEffect(() => { void refresh().catch((e: Error) => setMessage(e.message)); }, []);
-  async function submit(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); setMessage(''); const form = new FormData(event.currentTarget); const sections = String(form.get('sections')).split(',').map((x) => x.trim()).filter(Boolean); try { await writeApi('/api/v1/academics/classes', { name: form.get('name'), sections }); setOpen(false); await refresh(); setMessage('Class and sections added.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not add the class.'); } finally { setBusy(false); } }
-  return <div className="panel student-list"><div className="panel-heading"><div><h2>Classes & sections</h2><p>Set up the structure used for admissions and attendance.</p></div><button className="btn btn-primary" onClick={() => setOpen(true)}><i className="bi bi-plus-lg me-2" />Add class</button></div>{message && <div className="alert alert-info mx-3">{message}</div>}<div className="class-grid">{classes.map((item) => <div className="class-tile" key={item.id}><b>{item.name}</b><span>{item.sections.length} sections</span><div>{item.sections.map((section) => <span className="section-chip" key={section.id}>{section.name}</span>)}</div></div>)}{!classes.length && <div className="empty-row">Add the school's first class and sections to begin setup.</div>}</div>{open && <div className="modal-backdrop-custom"><form className="form-dialog" onSubmit={(e) => void submit(e)}><div className="panel-heading"><div><h2>Add class</h2><p>Use comma separated names for sections, for example A, B.</p></div><button type="button" className="close-button" onClick={() => setOpen(false)} aria-label="Close"><i className="bi bi-x-lg" /></button></div><label className="form-label">Class name<input className="form-control" name="name" placeholder="Class 1" required maxLength={80} /></label><label className="form-label">Sections<input className="form-control" name="sections" placeholder="A, B" required /></label><div className="dialog-actions"><button type="button" className="btn btn-light" onClick={() => setOpen(false)}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Add class'}</button></div></form></div>}</div>;
-}
-function AttendancePage() {
-  const [classes, setClasses] = useState<SchoolClass[]>([]); const [sectionId, setSectionId] = useState(''); const [date, setDate] = useState(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())); const [roster, setRoster] = useState<RosterStudent[]>([]); const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { fetch('/api/v1/academics/classes', { credentials: 'include' }).then((r) => r.json()).then((r) => setClasses(r.data || [])).catch(() => setMessage('Could not load class list.')); }, []);
-  useEffect(() => { if (!sectionId) { setRoster([]); return; } fetch(`/api/v1/academics/sections/${sectionId}/roster?date=${date}`, { credentials: 'include' }).then(async (r) => { const value = await r.json(); if (!r.ok) throw new Error(value.message); return value.data; }).then(setRoster).catch((e: Error) => setMessage(e.message)); }, [sectionId, date]);
-  function setStatus(id: string, status: RosterStudent['status']) { setRoster((rows) => rows.map((row) => row.id === id ? { ...row, status } : row)); }
-  async function save() { setBusy(true); setMessage(''); try { const result = await writeApi('/api/v1/attendance/bulk', { sectionId, date, entries: roster.map(({ id, status }) => ({ studentId: id, status })) }); setMessage(`Attendance saved for ${result.count} students.`); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save attendance.'); } finally { setBusy(false); } }
-  const sections = classes.flatMap((c) => c.sections.map((s) => ({ ...s, className: c.name })));
-  return <div className="panel student-list"><div className="panel-heading"><div><h2>Daily attendance</h2><p>Mark each student for the selected class and date.</p></div><button className="btn btn-primary" onClick={() => void save()} disabled={!sectionId || !roster.length || busy}>{busy ? 'Saving…' : 'Save attendance'}</button></div><div className="filters-row"><label className="form-label">Section<select className="form-select" value={sectionId} onChange={(e) => setSectionId(e.target.value)}><option value="">Choose a section</option>{sections.map((s) => <option key={s.id} value={s.id}>{s.className} · {s.name}</option>)}</select></label><label className="form-label">Date<input className="form-control" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label></div>{message && <div className="alert alert-info mx-3">{message}</div>}<div className="table-responsive"><table className="table align-middle"><thead><tr><th>STUDENT</th><th>ADMISSION NO.</th><th>ATTENDANCE</th></tr></thead><tbody>{roster.map((student) => <tr key={student.id}><td>{student.firstName} {student.lastName}</td><td>{student.admissionNumber}</td><td><select aria-label={`Attendance for ${student.firstName} ${student.lastName}`} className="form-select status-select" value={student.status} onChange={(e) => setStatus(student.id, e.target.value as RosterStudent['status'])}><option value="present">Present</option><option value="absent">Absent</option><option value="late">Late</option><option value="half_day">Half day</option><option value="on_leave">On leave</option><option value="excused">Excused</option></select></td></tr>)}{sectionId && !roster.length && <tr><td colSpan={3} className="empty-row">No active students in this section.</td></tr>}{!sectionId && <tr><td colSpan={3} className="empty-row">Choose a section to load its roster.</td></tr>}</tbody></table></div></div>;
-}
-function FeesPage() {
-  const [invoices, setInvoices] = useState<Invoice[]>([]); const [students, setStudents] = useState<Student[]>([]); const [message, setMessage] = useState(''); const [invoiceOpen, setInvoiceOpen] = useState(false); const [paymentOpen, setPaymentOpen] = useState(false); const [busy, setBusy] = useState(false);
-  async function refresh() { const [invoiceResult, studentResult] = await Promise.all([fetch('/api/v1/fees/invoices', { credentials: 'include' }).then((r) => r.json()), fetch('/api/v1/students?pageSize=100', { credentials: 'include' }).then((r) => r.json())]); setInvoices(invoiceResult.data || []); setStudents(studentResult.data || []); }
-  useEffect(() => { void refresh().catch((e: Error) => setMessage(e.message)); }, []);
-  async function submit(event: React.FormEvent<HTMLFormElement>, kind: 'invoice' | 'payment') { event.preventDefault(); setBusy(true); setMessage(''); const form = new FormData(event.currentTarget); try { if (kind === 'invoice') await writeApi('/api/v1/fees/invoices', { studentId: form.get('studentId'), description: form.get('description'), amount: Number(form.get('amount')), dueDate: form.get('dueDate') }, crypto.randomUUID()); else await writeApi('/api/v1/fees/payments', { studentId: form.get('studentId'), amount: Number(form.get('amount')), method: form.get('method'), reference: form.get('reference') || undefined }, crypto.randomUUID()); setInvoiceOpen(false); setPaymentOpen(false); await refresh(); setMessage(kind === 'invoice' ? 'Invoice created.' : 'Offline payment recorded.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save this record.'); } finally { setBusy(false); } }
-  return <div className="panel student-list"><div className="panel-heading"><div><h2>Fee desk</h2><p>Invoices and staff-recorded payments</p></div><div className="action-pair"><button className="btn btn-light" onClick={() => setInvoiceOpen(true)}>Create invoice</button><button className="btn btn-primary" onClick={() => setPaymentOpen(true)}>Record payment</button></div></div>{message && <div className="alert alert-info mx-3">{message}</div>}<div className="table-responsive"><table className="table align-middle"><thead><tr><th>INVOICE</th><th>STUDENT</th><th>DUE DATE</th><th>AMOUNT</th><th>OUTSTANDING</th><th>STATUS</th></tr></thead><tbody>{invoices.map((invoice) => { const due = Math.max(0, Number(invoice.amount) - Number(invoice.paid)); return <tr key={invoice.id}><td><b>{invoice.number}</b><small className="d-block text-muted">{invoice.description}</small></td><td>{invoice.student.firstName} {invoice.student.lastName}<small className="d-block text-muted">{invoice.student.admissionNumber}</small></td><td>{invoice.dueDate.slice(0, 10)}</td><td>₹{Number(invoice.amount).toLocaleString('en-IN')}</td><td>₹{due.toLocaleString('en-IN')}</td><td>{invoice.status.replace('_', ' ')}</td></tr>; })}{!invoices.length && <tr><td colSpan={6} className="empty-row">No invoices recorded yet.</td></tr>}</tbody></table></div>{invoiceOpen && <div className="modal-backdrop-custom"><form className="form-dialog" onSubmit={(e) => void submit(e, 'invoice')}><div className="panel-heading"><div><h2>Create invoice</h2><p>Record a fee obligation for a student.</p></div><button type="button" className="close-button" onClick={() => setInvoiceOpen(false)} aria-label="Close"><i className="bi bi-x-lg" /></button></div><label className="form-label">Student<select name="studentId" className="form-select" required>{students.map((s) => <option key={s.id} value={s.id}>{s.firstName} {s.lastName} · {s.admissionNumber}</option>)}</select></label><label className="form-label">Description<input name="description" className="form-control" required maxLength={240} /></label><div className="form-row"><label className="form-label">Amount (₹)<input name="amount" className="form-control" type="number" min="0.01" step="0.01" required /></label><label className="form-label">Due date<input name="dueDate" className="form-control" type="date" required /></label></div><div className="dialog-actions"><button type="button" className="btn btn-light" onClick={() => setInvoiceOpen(false)}>Cancel</button><button className="btn btn-primary" disabled={busy || !students.length}>{busy ? 'Saving…' : 'Create invoice'}</button></div></form></div>}{paymentOpen && <div className="modal-backdrop-custom"><form className="form-dialog" onSubmit={(e) => void submit(e, 'payment')}><div className="panel-heading"><div><h2>Record offline payment</h2><p>Enter a payment already received by school staff.</p></div><button type="button" className="close-button" onClick={() => setPaymentOpen(false)} aria-label="Close"><i className="bi bi-x-lg" /></button></div><label className="form-label">Student<select name="studentId" className="form-select" required>{students.map((s) => <option key={s.id} value={s.id}>{s.firstName} {s.lastName} · {s.admissionNumber}</option>)}</select></label><div className="form-row"><label className="form-label">Amount (₹)<input name="amount" className="form-control" type="number" min="0.01" step="0.01" required /></label><label className="form-label">Method<select name="method" className="form-select"><option value="cash">Cash</option><option value="cheque">Cheque</option><option value="demand_draft">Demand draft</option><option value="bank_transfer">Bank transfer</option><option value="upi">UPI reference</option><option value="card_pos">Card POS terminal</option></select></label></div><label className="form-label">Reference (optional)<input name="reference" className="form-control" maxLength={120} /></label><div className="dialog-actions"><button type="button" className="btn btn-light" onClick={() => setPaymentOpen(false)}>Cancel</button><button className="btn btn-primary" disabled={busy || !students.length}>{busy ? 'Saving…' : 'Record payment'}</button></div></form></div>}</div>;
-}
-function ModuleWorkspace({ moduleKey }: { moduleKey: WorkspaceKey }) {
-  const config = workspaceConfigs[moduleKey];
-  const [records, setRecords] = useState<WorkspaceRecord[]>([]); const [open, setOpen] = useState(false); const [editing, setEditing] = useState<WorkspaceRecord | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [query, setQuery] = useState('');
-  async function refresh() { const response = await fetch(`/api/v1/workspaces/${moduleKey}`, { credentials: 'include' }); const result = await response.json(); if (!response.ok) throw new Error(result.message || 'Could not load records.'); setRecords(result.data || []); }
-  useEffect(() => { setMessage(''); void refresh().catch((e: Error) => setMessage(e.message)); }, [moduleKey]);
-  const shown = records.filter((record) => `${record.title} ${Object.values(record.fields).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
-  function startEdit(record: WorkspaceRecord) { setEditing(record); setOpen(true); }
-  async function submit(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); setMessage(''); const form = new FormData(event.currentTarget); const title = String(form.get('title') || '').trim(); const fields: Record<string, string | number | boolean> = {}; config.fields.forEach((field) => { const value = String(form.get(field.key) || '').trim(); if (value) fields[field.key] = field.type === 'number' ? Number(value) : value; }); try { if (editing) await patchApi(`/api/v1/workspaces/${moduleKey}/${editing.id}`, { title, fields }); else await writeApi(`/api/v1/workspaces/${moduleKey}`, { title, fields }); setOpen(false); setEditing(null); await refresh(); setMessage(editing ? 'Record updated.' : 'Record saved.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save this record.'); } finally { setBusy(false); } }
-  return <section className="panel workspace-panel">
-    <div className="panel-heading workspace-heading"><div><h2>{config.heading}</h2><p>{config.description}</p></div><button className="btn btn-primary" onClick={() => { setEditing(null); setOpen(true); }}><i className="bi bi-plus-lg me-2" />{config.addLabel}</button></div>
-    {config.note && <div className="workspace-note"><i className="bi bi-info-circle" />{config.note}</div>}
-    {message && <div className={`alert ${message.includes('Could not') || message.includes('failed') ? 'alert-danger' : 'alert-info'} mx-3`}>{message}</div>}
-    <div className="workspace-toolbar"><span>{records.length} {records.length === 1 ? 'record' : 'records'}</span><input className="form-control" aria-label={`Search ${config.heading}`} placeholder="Filter records" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
-    <div className="table-responsive"><table className="table align-middle"><thead><tr><th>{config.titleLabel.toUpperCase()}</th>{config.columns.map((column) => <th key={column.key}>{column.label}</th>)}<th /></tr></thead><tbody>{shown.map((record) => <tr key={record.id}><td><b>{record.title}</b></td>{config.columns.map((column) => <td key={column.key}>{record.fields[column.key] || '—'}</td>)}<td><button className="text-button" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}>Edit</button></td></tr>)}{!shown.length && <tr><td colSpan={config.columns.length + 2} className="empty-row">{query ? 'No records match your filter.' : `No ${config.heading.toLowerCase()} records yet. Add the first one to get started.`}</td></tr>}</tbody></table></div>
-    {open && <div className="modal-backdrop-custom"><form className="form-dialog" onSubmit={(event) => void submit(event)}><div className="panel-heading"><div><h2>{editing ? `Edit ${config.titleLabel.toLowerCase()}` : config.addLabel}</h2><p>Changes are saved to this school workspace.</p></div><button type="button" className="close-button" onClick={() => { setOpen(false); setEditing(null); }} aria-label="Close"><i className="bi bi-x-lg" /></button></div><label className="form-label">{config.titleLabel}<input className="form-control" name="title" defaultValue={editing?.title || ''} required maxLength={160} /></label><div className="workspace-form-grid">{config.fields.map((field) => <label className={`form-label ${field.type === 'textarea' ? 'wide-field' : ''}`} key={field.key}>{field.label}{field.type === 'select' ? <select className="form-select" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] || '')}><option value="">Choose…</option>{field.options?.map((option) => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea className="form-control" name={field.key} required={field.required} defaultValue={String(editing?.fields[field.key] || '')} maxLength={4000} rows={3} /> : <input className="form-control" name={field.key} type={field.type || 'text'} required={field.required} placeholder={field.placeholder} defaultValue={String(editing?.fields[field.key] || '')} maxLength={4000} min={field.type === 'number' ? 0 : undefined} step={field.type === 'number' ? 'any' : undefined} />}</label>)}</div><div className="dialog-actions"><button type="button" className="btn btn-light" onClick={() => { setOpen(false); setEditing(null); }}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save record'}</button></div></form></div>}
-  </section>;
-}
-type SchoolSettings = { id: string; name: string; slug: string; timezone: string; currency: string };
-function SettingsPage() {
-  const [settings, setSettings] = useState<SchoolSettings | null>(null); const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { fetch('/api/v1/school/settings', { credentials: 'include' }).then(async (r) => { const result = await r.json(); if (!r.ok) throw new Error(result.message || 'Could not load settings.'); setSettings(result.data); }).catch((e: Error) => setMessage(e.message)); }, []);
-  async function submit(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); setMessage(''); const form = new FormData(event.currentTarget); try { const result = await patchApi('/api/v1/school/settings', { name: form.get('name'), timezone: form.get('timezone'), currency: String(form.get('currency')).toUpperCase() }); setSettings(result.data); setMessage('School settings saved. Refresh the page to update the workspace header.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save settings.'); } finally { setBusy(false); } }
-  if (!settings) return <section className="panel settings-panel">{message || 'Loading school settings…'}</section>;
-  return <section className="panel settings-panel"><div className="panel-heading"><div><h2>School profile</h2><p>These details control the school name, local dates and currency display.</p></div></div>{message && <div className="alert alert-info mx-3">{message}</div>}<form className="settings-form" onSubmit={(event) => void submit(event)}><label className="form-label">School name<input className="form-control" name="name" defaultValue={settings.name} required maxLength={160} /></label><label className="form-label">School URL slug<input className="form-control" value={settings.slug} readOnly /></label><label className="form-label">Timezone<input className="form-control" name="timezone" defaultValue={settings.timezone} placeholder="Asia/Kolkata" required maxLength={64} /><small>Use an IANA timezone, such as Asia/Kolkata.</small></label><label className="form-label">Currency<input className="form-control" name="currency" defaultValue={settings.currency.trim()} required maxLength={3} minLength={3} /></label><div className="dialog-actions"><button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button></div></form></section>;
-}
-function ReportsPage() {
-  const [data, setData] = useState<Dashboard | null>(null); const [students, setStudents] = useState<Student[]>([]); const [invoices, setInvoices] = useState<Invoice[]>([]); const [message, setMessage] = useState('');
-  useEffect(() => { Promise.all([fetch('/api/v1/school/dashboard', { credentials: 'include' }).then((r) => r.json()), fetch('/api/v1/students?pageSize=100', { credentials: 'include' }).then((r) => r.json()), fetch('/api/v1/fees/invoices', { credentials: 'include' }).then((r) => r.json())]).then(([d, s, f]) => { if (d.data) setData(d.data); setStudents(s.data || []); setInvoices(f.data || []); }).catch((e: Error) => setMessage(e.message)); }, []);
-  const outstanding = invoices.reduce((sum, invoice) => sum + Math.max(0, Number(invoice.amount) - Number(invoice.paid)), 0);
-  function exportReport() { downloadCsv('school-summary.csv', [['Metric','Value'],['Active students',data?.students ?? 0],['Classes',data?.classes ?? 0],['Attendance marked today',data?.attendance.totalMarked ?? 0],['Present today',data?.attendance.present ?? 0],['Fees collected today (INR)',data?.feesToday ?? '0'],['Open invoices',invoices.length],['Outstanding invoice balance (INR)',outstanding.toFixed(2)]]); }
-  return <section className="workspace-panel"><div className="panel-heading report-heading"><div><h2>School reports</h2><p>Live summaries from the current student, attendance and fee records.</p></div><button className="btn btn-primary" onClick={exportReport}><i className="bi bi-download me-2" />Export summary</button></div>{message && <div className="alert alert-danger">{message}</div>}<div className="report-cards"><Stat icon="bi-people" label="Active students" value={String(data?.students ?? '…')} foot={`${data?.classes ?? 0} classes configured`} tone="lavender"/><Stat icon="bi-person-check" label="Attendance marked today" value={String(data?.attendance.totalMarked ?? '…')} foot={`${data?.attendance.present ?? 0} present`} tone="mint"/><Stat icon="bi-cash-stack" label="Fees collected today" value={`₹${Number(data?.feesToday ?? 0).toLocaleString('en-IN')}`} foot="Staff-recorded payments" tone="peach"/><Stat icon="bi-receipt" label="Open invoice balance" value={`₹${outstanding.toLocaleString('en-IN')}`} foot={`${invoices.length} invoices`} tone="blue"/></div><section className="panel report-table"><div className="panel-heading"><div><h2>Recent students</h2><p>Showing up to 100 active records</p></div></div><div className="table-responsive"><table className="table"><thead><tr><th>STUDENT</th><th>ADMISSION NO.</th><th>CLASS</th><th>SECTION</th></tr></thead><tbody>{students.map((s) => <tr key={s.id}><td>{s.firstName} {s.lastName}</td><td>{s.admissionNumber}</td><td>{s.section?.class.name || '—'}</td><td>{s.section?.name || '—'}</td></tr>)}{!students.length && <tr><td colSpan={4} className="empty-row">No student records available yet.</td></tr>}</tbody></table></div></section></section>;
-}
-function downloadCsv(filename: string, rows: Array<Array<string | number>>) { const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"','""')}"`).join(',')).join('\r\n'); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click(); URL.revokeObjectURL(url); }
-function ImportExportPage() {
-  const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
-  async function exportStudents() { setMessage(''); try { const response = await fetch('/api/v1/students?pageSize=100', { credentials: 'include' }); const result = await response.json(); if (!response.ok) throw new Error(result.message || 'Export failed.'); const rows = [['Admission number','First name','Last name','Class','Section','Status'], ...(result.data || []).map((s: Student & {status?:string}) => [s.admissionNumber,s.firstName,s.lastName,s.section?.class.name || '',s.section?.name || '',s.status || 'active'])]; downloadCsv('students.csv', rows); setMessage(`${result.data?.length || 0} student records exported.`); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not export students.'); } }
-  async function importStudents(event: React.ChangeEvent<HTMLInputElement>) { const file = event.target.files?.[0]; if (!file) return; setBusy(true); setMessage('Reading CSV…'); try { const response = await fetch('/api/v1/students?pageSize=100', { credentials: 'include' }); const current = await response.json(); if (!response.ok) throw new Error(current.message || 'Could not load existing students.'); const lines = (await file.text()).split(/\r?\n/).filter(Boolean); const parse = (line: string) => line.match(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)?.map((cell) => cell.replace(/,$/,'').replace(/^"|"$/g,'').replaceAll('""','"')) || []; const headers = parse(lines[0] || '').map((x) => x.trim().toLowerCase()); const required = ['admissionnumber','firstname','lastname','classid','sectionid']; const missing = required.filter((key) => !headers.includes(key)); if (missing.length) throw new Error(`CSV is missing columns: ${missing.join(', ')}. Use the template to check the required headings.`); const index = (key: string) => headers.indexOf(key); const csrf = await fetch('/api/v1/auth/csrf', { credentials: 'include' }).then((r) => r.json()); let added = 0; const errors: string[] = []; for (const [rowIndex, line] of lines.slice(1).entries()) { const values = parse(line); const body = { admissionNumber: values[index('admissionnumber')] || '', firstName: values[index('firstname')] || '', lastName: values[index('lastname')] || '', classId: values[index('classid')] || '', sectionId: values[index('sectionid')] || '', gender: values[index('gender')] || 'unspecified', ...(values[index('dateofbirth')] ? { dateOfBirth: values[index('dateofbirth')] } : {}) }; const saved = await fetch('/api/v1/students', { method:'POST', credentials:'include', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf.csrfToken}, body:JSON.stringify(body) }); if (saved.ok) added++; else { const detail = await saved.json(); errors.push(`Row ${rowIndex + 2}: ${detail.message || 'not imported'}`); } } setMessage(`${added} student${added === 1 ? '' : 's'} imported.${errors.length ? ` ${errors.length} row${errors.length === 1 ? '' : 's'} need attention: ${errors.slice(0,3).join(' ')}` : ''}`); } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not import this file.'); } finally { setBusy(false); event.target.value = ''; } }
-  async function downloadTemplate() { try { const response = await fetch('/api/v1/academics/classes', { credentials: 'include' }); const result = await response.json(); if (!response.ok) throw new Error(result.message || 'Could not load classes.'); const headers = ['admissionNumber','firstName','lastName','classId','sectionId','gender','dateOfBirth']; const rows = (result.data || []).flatMap((schoolClass: SchoolClass) => schoolClass.sections.map((section) => ['', '', '', schoolClass.id, section.id, '', ''])); if (!rows.length) setMessage('Create a class and section first. The template will include the IDs needed to import students.'); else { downloadCsv('students-import-template.csv', [headers, ...rows]); setMessage(`Template downloaded with ${rows.length} class section row${rows.length === 1 ? '' : 's'}. Fill in the student details before importing.`); } } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not create the import template.'); } }
-  return <div className="import-grid">{message && <div className="alert alert-info import-message">{message}</div>}<section className="panel import-card"><div className="import-icon lavender"><i className="bi bi-file-earmark-spreadsheet" /></div><h2>Export students</h2><p>Download active student records as a CSV file for your school’s own use.</p><button className="btn btn-primary" onClick={() => void exportStudents()}><i className="bi bi-download me-2" />Download student CSV</button></section><section className="panel import-card"><div className="import-icon mint"><i className="bi bi-upload" /></div><h2>Import students</h2><p>Upload a CSV with student fields and class/section IDs. Rows are validated by the student API.</p><button type="button" className="btn btn-light" onClick={() => void downloadTemplate()}>Download CSV template</button><label className="btn btn-primary file-button">{busy ? 'Importing…' : 'Choose CSV file'}<input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => void importStudents(event)} /></label></section><section className="panel import-card"><div className="import-icon peach"><i className="bi bi-shield-check" /></div><h2>Import behavior</h2><p>Each row is submitted through the normal student validation and permission checks. Failed rows are reported; successful rows stay saved.</p></section></div>;
-}
-function Login({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onToggleTheme: () => void }) {
-  const initialToken = new URLSearchParams(window.location.hash.slice(1)).get('resetToken') || '';
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [confirmPassword, setConfirmPassword] = useState('');
-  const [message, setMessage] = useState(''); const [messageTone, setMessageTone] = useState<'danger' | 'info'>('danger');
-  const [busy, setBusy] = useState(false); const [schools, setSchools] = useState<Array<{id: string; name: string}>>([]); const [schoolId, setSchoolId] = useState('');
-  const [resetToken, setResetToken] = useState(initialToken); const [resetMode, setResetMode] = useState<'login' | 'request' | 'complete'>(initialToken ? 'complete' : 'login');
-  async function csrfToken() { const response = await fetch('/api/v1/auth/csrf', { credentials: 'include' }); if (!response.ok) throw new Error('Unable to verify this request. Please try again.'); return (await response.json()).csrfToken as string; }
-  async function submit(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setMessage('');
-    try {
-      const csrf = await csrfToken();
-      const response = await fetch('/api/v1/auth/login', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ email, password, ...(schoolId ? { schoolId } : {}) }) });
-      const result = await response.json(); if (!response.ok) throw new Error(result.message || 'Sign in failed.');
-      if (result.chooseSchool) { setSchools(result.schools); setMessageTone('info'); setMessage('Select the school you want to open, then sign in again.'); } else window.location.reload();
-    } catch (e) { setMessageTone('danger'); setMessage(e instanceof Error ? e.message : 'Unable to sign in.'); } finally { setBusy(false); }
+  if (loading) {
+    return (
+      <div className="boot">
+        <span className="spinner-border spinner-border-sm me-2" />
+        Loading Akai…
+      </div>
+    );
   }
-  async function requestReset(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setMessage('');
-    try {
-      const csrf = await csrfToken();
-      const response = await fetch('/api/v1/auth/password-reset/request', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ email }) });
-      const result = await response.json(); if (!response.ok) throw new Error(result.message || 'Could not request a reset link.');
-      setMessageTone('info'); setMessage(result.message || 'If an active account uses that email, a reset link will be sent.');
-    } catch (e) { setMessageTone('danger'); setMessage(e instanceof Error ? e.message : 'Could not request a reset link.'); } finally { setBusy(false); }
-  }
-  async function completeReset(event: React.FormEvent) {
-    event.preventDefault(); setMessage('');
-    if (password !== confirmPassword) { setMessageTone('danger'); setMessage('The passwords do not match.'); return; }
-    setBusy(true);
-    try {
-      const csrf = await csrfToken();
-      const response = await fetch('/api/v1/auth/password-reset/complete', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ token: resetToken, password }) });
-      const result = await response.json(); if (!response.ok) throw new Error(result.message || 'Could not reset the password.');
-      window.history.replaceState({}, '', window.location.pathname);
-      setResetToken(''); setPassword(''); setConfirmPassword(''); setResetMode('login'); setMessageTone('info'); setMessage(result.message || 'Your password has been reset. You can sign in now.');
-    } catch (e) { setMessageTone('danger'); setMessage(e instanceof Error ? e.message : 'Could not reset the password.'); } finally { setBusy(false); }
-  }
-  function startResetRequest() {
-    window.history.replaceState({}, '', window.location.pathname);
-    setResetToken(''); setResetMode('request'); setMessage(''); setPassword(''); setConfirmPassword('');
-  }
-  const heading = resetMode === 'request' ? 'Reset your password' : resetMode === 'complete' ? 'Choose a new password' : 'Sign in to Akai';
-  return <div className="login-shell"><button className="theme-toggle login-theme-toggle" type="button" onClick={onToggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} /><span>{theme === 'light' ? 'Dark' : 'Light'} mode</span></button><div className="login-card"><div className="brand login-brand"><span className="brand-mark">a</span><span>akai<span className="brand-dot">.</span></span></div><div className="eyebrow">{resetMode === 'login' ? 'WELCOME BACK' : 'ACCOUNT RECOVERY'}</div><h1>{heading}</h1><p>{resetMode === 'request' ? 'We’ll email a one-time link if an account matches.' : resetMode === 'complete' ? 'Choose a new password for your account.' : 'Your school, thoughtfully organised.'}</p>
-    {resetMode === 'request' ? <form onSubmit={(event) => void requestReset(event)}><label className="form-label" htmlFor="reset-email">Email address</label><input id="reset-email" className="form-control" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />{message && <div className={`alert alert-${messageTone} mt-3`} role="status">{message}</div>}<button className="btn btn-primary w-100 mt-4" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'}</button><button className="login-text-button" type="button" onClick={() => { setResetMode('login'); setMessage(''); }}>Back to sign in</button></form>
-      : resetMode === 'complete' ? <form onSubmit={(event) => void completeReset(event)}><label className="form-label" htmlFor="new-password">New password</label><input id="new-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} /><small className="password-hint">Use at least 14 characters.</small><label className="form-label mt-3" htmlFor="confirm-password">Confirm new password</label><input id="confirm-password" className="form-control" type="password" autoComplete="new-password" minLength={14} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />{message && <div className="alert alert-danger mt-3" role="alert">{message}</div>}<button className="btn btn-primary w-100 mt-4" disabled={busy}>{busy ? 'Saving…' : 'Set new password'}</button><button className="login-text-button" type="button" onClick={startResetRequest}>Request a new reset link</button></form>
-      : <form onSubmit={submit}><label className="form-label" htmlFor="email">Email address</label><input id="email" className="form-control" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /><label className="form-label mt-3" htmlFor="password">Password</label><input id="password" className="form-control" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />{schools.length > 1 && <><label className="form-label mt-3" htmlFor="school">School</label><select id="school" className="form-select" required value={schoolId} onChange={(e) => setSchoolId(e.target.value)}><option value="">Choose a school</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></>}{message && <div className={`alert alert-${messageTone} mt-3`} role="status">{message}</div>}<button className="btn btn-primary w-100 mt-4" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <i className="bi bi-arrow-right ms-2" /></button><button className="login-text-button" type="button" onClick={() => { setResetMode('request'); setMessage(''); setPassword(''); }}>Forgot password?</button></form>}
-    <div className="login-foot">Secure access for your school community</div></div></div>;
+  if (!me) return <LoginPage theme={theme} onToggleTheme={toggleTheme} />;
+
+  const school = me.schools.find((item) => item.id === me.activeSchoolId);
+  const canSwitchSchool = me.schools.length > 1;
+
+  return (
+    <div className="app-frame">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">a</span>
+          <span>akai<span className="brand-dot">.</span><small> SCHOOL OS</small></span>
+        </div>
+        <div className="school-switch-wrap">
+          <button
+            type="button"
+            className="school-switch"
+            disabled={!canSwitchSchool}
+            aria-expanded={canSwitchSchool ? schoolMenuOpen : undefined}
+            onClick={() => canSwitchSchool && setSchoolMenuOpen((open) => !open)}
+          >
+            <span className="school-monogram">{school?.name?.slice(0, 1) || 'A'}</span>
+            <span className="school-copy">
+              <b>{school?.name || 'Choose a school'}</b>
+              <small>School workspace</small>
+            </span>
+            {canSwitchSchool && <i className="bi bi-chevron-expand ms-auto" />}
+          </button>
+          {schoolMenuOpen && canSwitchSchool && (
+            <div className="school-menu">
+              {me.schools.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={item.id === me.activeSchoolId ? 'active' : undefined}
+                  onClick={() => void switchSchool(item.id)}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="side-label">WORKSPACE</div>
+        <nav className="module-nav" aria-label="Main navigation">
+          {modules.map(([name, icon]) => (
+            <button key={name} onClick={() => setActive(name)} className={`nav-link ${active === name ? 'selected' : ''}`}>
+              <i className={`bi ${icon}`} />
+              <span>{name}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="help-card">
+            <div className="help-icon"><i className="bi bi-compass" /></div>
+            <b>Need a hand?</b>
+            <p>Get started with Akai School.</p>
+            <button type="button" onClick={() => setActive('Help')}>
+              Open help centre <i className="bi bi-arrow-up-right" />
+            </button>
+          </div>
+          <div className="profile-wrap">
+            <button
+              className="profile"
+              type="button"
+              aria-expanded={profileMenuOpen}
+              onClick={() => { setProfileMenuOpen((open) => !open); setLogoutError(''); }}
+            >
+              <span className="avatar">{me.user.name.slice(0, 1).toUpperCase()}</span>
+              <span>
+                <b>{me.user.name}</b>
+                <small>{me.role?.replace('_', ' ') || 'Member'}</small>
+              </span>
+              <i className="bi bi-three-dots ms-auto" />
+            </button>
+            {profileMenuOpen && (
+              <div className="profile-menu">
+                <div className="profile-menu-copy">
+                  <b>{me.user.name}</b>
+                  <span>{me.user.email}</span>
+                </div>
+                {logoutError && <div className="profile-menu-error" role="alert">{logoutError}</div>}
+                <button type="button" onClick={() => void logout()}>
+                  <i className="bi bi-box-arrow-right" />Sign out
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
+      <main className="main-content">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>School</span>
+            <i className="bi bi-chevron-right" />
+            <b>{active}</b>
+          </div>
+          <div className="top-actions">
+            <span className="date-label"><i className="bi bi-calendar3" /> {day}</span>
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+            >
+              <i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} />
+              <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+            </button>
+            <span className="top-avatar">{me.user.name.slice(0, 1).toUpperCase()}</span>
+          </div>
+        </header>
+        <div className="page-wrap">
+          {active === 'Overview' ? (
+            <>
+              <div className="welcome-row">
+                <div>
+                  <div className="eyebrow">{day.toLocaleUpperCase('en-IN')}</div>
+                  <h1>Good morning, {me.user.name.split(' ')[0]} <span>✦</span></h1>
+                  <p>Here’s what’s happening at your school today.</p>
+                </div>
+              </div>
+              {error && <div className="alert alert-warning">{error}</div>}
+              <div className="stat-grid">
+                <StatCard icon="bi-people" label="Total students" value={dashboard ? dashboard.students.toLocaleString('en-IN') : '…'} foot={`${dashboard?.classes ?? '—'} active classes`} tone="lavender" />
+                <StatCard
+                  icon="bi-person-check"
+                  label="Attendance today"
+                  value={dashboard?.attendance.percentage == null ? '—' : `${dashboard.attendance.percentage}%`}
+                  foot={dashboard?.attendance.totalMarked ? `${dashboard.attendance.present} of ${dashboard.attendance.totalMarked} marked present` : 'No attendance submitted yet'}
+                  tone="mint"
+                />
+                <StatCard
+                  icon="bi-cash-stack"
+                  label="Fees collected"
+                  value={!dashboard ? '…' : dashboard.feesToday == null ? '—' : `₹${Number(dashboard.feesToday).toLocaleString('en-IN')}`}
+                  foot={dashboard?.feesToday == null ? 'Visible to admin & accounts' : 'Recorded offline today'}
+                  tone="peach"
+                />
+                <StatCard icon="bi-clipboard2-check" label="Pending approvals" value="—" foot="Approval tracking not configured" tone="blue" />
+              </div>
+              <div className="content-grid">
+                <section className="panel roster-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Recently added students</h2>
+                      <p>Your latest student records</p>
+                    </div>
+                    <button onClick={() => setActive('Students')} className="text-button">
+                      View all <i className="bi bi-arrow-right ms-1" />
+                    </button>
+                  </div>
+                  <div className="table-responsive">
+                    <table className="table align-middle">
+                      <thead>
+                        <tr>
+                          <th>STUDENT</th>
+                          <th>ADMISSION NO.</th>
+                          <th>CLASS</th>
+                          <th>STATUS</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {students.length ? (
+                          students.map((student, i) => (
+                            <tr key={student.id}>
+                              <td>
+                                <div className="student-cell">
+                                  <span className={`student-avatar hue-${i % 4}`}>{student.firstName.slice(0, 1)}</span>
+                                  <span>
+                                    <b>{student.firstName} {student.lastName}</b>
+                                    <small>Student</small>
+                                  </span>
+                                </div>
+                              </td>
+                              <td>{student.admissionNumber}</td>
+                              <td>{student.section?.class.name} · {student.section?.name}</td>
+                              <td><span className="status-pill">Active</span></td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={4} className="empty-row">No student records to show yet.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="table-footer">
+                    Showing {students.length} recent records
+                    <button onClick={() => setActive('Students')}>
+                      Manage students <i className="bi bi-arrow-right ms-1" />
+                    </button>
+                  </div>
+                </section>
+                <section className="panel attendance-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Today’s attendance</h2>
+                      <p>Daily class overview</p>
+                    </div>
+                  </div>
+                  <div className="attendance-empty">
+                    <div className="calendar-art">
+                      <i className="bi bi-calendar2-check" />
+                      <span><i className="bi bi-check-lg" /></span>
+                    </div>
+                    <b>Attendance is ready</b>
+                    <p>Class attendance summaries will appear here once teachers mark today’s register.</p>
+                    <button onClick={() => setActive('Attendance')} className="btn btn-outline-primary">
+                      Open attendance <i className="bi bi-arrow-right ms-1" />
+                    </button>
+                  </div>
+                </section>
+              </div>
+              <div className="bottom-grid">
+                <section className="panel simple-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Upcoming events</h2>
+                      <p>What’s on your school calendar</p>
+                    </div>
+                  </div>
+                  <div className="event-empty">
+                    <span className="event-icon"><i className="bi bi-calendar-event" /></span>
+                    <span>
+                      <b>Nothing planned just yet</b>
+                      <small>Use Timetable or Examinations to plan upcoming dates.</small>
+                    </span>
+                  </div>
+                </section>
+                <section className="panel simple-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Quick actions</h2>
+                      <p>Common tasks, right at hand</p>
+                    </div>
+                  </div>
+                  <div className="quick-actions">
+                    <Quick icon="bi-person-plus" label="Add student" onClick={() => setActive('Students')} />
+                    <Quick icon="bi-calendar2-plus" label="Take attendance" onClick={() => setActive('Attendance')} />
+                    <Quick icon="bi-receipt" label="Record fee" onClick={() => setActive('Fees')} />
+                    <Quick icon="bi-megaphone" label="Draft notice" onClick={() => setActive('Messages')} />
+                  </div>
+                </section>
+              </div>
+            </>
+          ) : (
+            <div className="module-page">
+              <div className="eyebrow">SCHOOL WORKSPACE</div>
+              <h1>{active}</h1>
+              <p className="module-subtitle">{school?.name || 'Your school'} workspace</p>
+              {active === 'Students' ? (
+                <StudentsPage />
+              ) : active === 'Attendance' ? (
+                <AttendancePage />
+              ) : active === 'Fees' ? (
+                <FeesPage />
+              ) : active === 'Academics' ? (
+                <AcademicsPage />
+              ) : active === 'Reports' ? (
+                <ReportsPage />
+              ) : active === 'Import & export' ? (
+                <ImportExportPage />
+              ) : active === 'Settings' ? (
+                <SettingsPage
+                  onSchoolRenamed={(name) =>
+                    setMe((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            schools: prev.schools.map((item) => (item.id === prev.activeSchoolId ? { ...item, name } : item)),
+                          }
+                        : prev,
+                    )
+                  }
+                />
+              ) : active === 'Help' ? (
+                <HelpPage onNavigate={setActive} />
+              ) : (
+                <ModuleWorkspace moduleKey={workspaceKey(active)} />
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
 }
