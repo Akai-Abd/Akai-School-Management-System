@@ -572,7 +572,11 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
       headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
     });
     assert.equal(delCustRes.status, 200);
-    assert.equal(((await delCustRes.json()) as { data: { id: string } }).data.id, reg2Body.customer.id);
+    const delCustBody = (await delCustRes.json()) as { data: { id: string; userDeleted: boolean } };
+    assert.equal(delCustBody.data.id, reg2Body.customer.id);
+    assert.equal(delCustBody.data.userDeleted, true);
+    assert.equal(await prisma.user.findUnique({ where: { email: `buyer2-${runId}@example.test` } }), null);
+    assert.equal(await prisma.platformAuditLog.count({ where: { entityId: reg2Body.customer.id } }), 0);
 
     const detailAfterDel = await fetch(`${baseUrl}/api/v1/super-admin/customers/${reg2Body.customer.id}`, {
       headers: { Cookie: saCookie },

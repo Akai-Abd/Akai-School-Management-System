@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, writeApi } from '../lib/api';
-import { seedDemoStudents } from '../lib/demo-data';
 import type { SchoolClass, Student } from '../types';
 
 const PAGE_SIZE = 25;
@@ -43,24 +42,6 @@ export function StudentsPage() {
       .catch(() => undefined);
   }, []);
 
-  async function loadDemoStudents() {
-    setBusy(true);
-    setMessage('');
-    try {
-      const result = await seedDemoStudents(classes);
-      setClasses(result.classes);
-      setPage(1);
-      await refresh(1, '');
-      setMessageTone('info');
-      setMessage(`${result.createdCount} demo students added.`);
-    } catch (e) {
-      setMessageTone('danger');
-      setMessage(e instanceof Error ? e.message : 'Could not load demo students.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -100,11 +81,6 @@ export function StudentsPage() {
           <p>{total} active student {total === 1 ? 'record' : 'records'}</p>
         </div>
         <div className="action-pair">
-          {total === 0 && !search && (
-            <button className="btn btn-light" type="button" disabled={busy} onClick={() => void loadDemoStudents()}>
-              {busy ? 'Loading…' : 'Load demo students'}
-            </button>
-          )}
           <button className="btn btn-primary" onClick={() => { setMessage(''); setModalError(''); setOpen(true); }}>
             <i className="bi bi-plus-lg me-2" />Add student
           </button>
@@ -171,7 +147,7 @@ export function StudentsPage() {
             </div>
             {!classes.length && (
               <div className="alert alert-warning mb-3">
-                Create a class and section under Academics first, or use Load demo students.
+                Create a class and section under Academics first.
               </div>
             )}
             {modalError && <div className="alert alert-danger mb-3" role="alert">{modalError}</div>}

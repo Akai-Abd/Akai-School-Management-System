@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, patchApi, writeApi } from '../lib/api';
-import { seedWorkspaceDemo } from '../lib/demo-data';
 import type { WorkspaceField, WorkspaceKey, WorkspaceRecord } from '../types';
 
 const workspaceConfigs: Record<
@@ -182,22 +181,6 @@ export function ModuleWorkspace({ moduleKey, currency = 'INR' }: { moduleKey: Wo
     });
   }, [refresh]);
 
-  async function loadDemo() {
-    setBusy(true);
-    setMessage('');
-    try {
-      const created = await seedWorkspaceDemo(moduleKey);
-      await refresh();
-      setMessageTone('info');
-      setMessage(created ? `${created} demo records loaded.` : 'Records already present.');
-    } catch (e) {
-      setMessageTone('danger');
-      setMessage(e instanceof Error ? e.message : 'Could not load demo records.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const shown = records.filter((record) =>
     `${record.title} ${Object.values(record.fields).join(' ')}`.toLowerCase().includes(query.toLowerCase()),
   );
@@ -242,11 +225,6 @@ export function ModuleWorkspace({ moduleKey, currency = 'INR' }: { moduleKey: Wo
           <p>{config.description}</p>
         </div>
         <div className="action-pair">
-          {records.length === 0 && !query && (
-            <button className="btn btn-light" type="button" disabled={busy} onClick={() => void loadDemo()}>
-              {busy ? 'Loading…' : 'Load demo records'}
-            </button>
-          )}
           <button className="btn btn-primary" onClick={() => { setModalError(''); setEditing(null); setOpen(true); }}>
             <i className="bi bi-plus-lg me-2" />{config.addLabel}
           </button>

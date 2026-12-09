@@ -312,15 +312,63 @@ saasSuperAdminRouter.delete('/customers/:id', async (req, res, next) => {
         throw Object.assign(new Error('Platform admin accounts cannot be deleted here.'), { status: 409, code: 'CANNOT_DELETE_ADMIN' });
       }
 
+      const [subs, orders, payments, invoices, licenses, transfers] = await Promise.all([
+        tx.saaSSubscription.findMany({ where: { customerId: customer.id }, select: { id: true } }),
+        tx.saaSOrder.findMany({ where: { customerId: customer.id }, select: { id: true } }),
+        tx.saaSPayment.findMany({ where: { order: { customerId: customer.id } }, select: { id: true } }),
+        tx.saaSInvoice.findMany({ where: { customerId: customer.id }, select: { id: true } }),
+        tx.license.findMany({ where: { customerId: customer.id }, select: { id: true } }),
+        tx.licenseTransfer.findMany({ where: { customerId: customer.id }, select: { id: true } }),
+      ]);
+      const relatedEntityIds = [
+        customer.id,
+        ...subs.map((r) => r.id),
+        ...orders.map((r) => r.id),
+        ...payments.map((r) => r.id),
+        ...invoices.map((r) => r.id),
+        ...licenses.map((r) => r.id),
+        ...transfers.map((r) => r.id),
+        ...(customer.linkedSchoolId ? [customer.linkedSchoolId] : []),
+      ];
+
       await tx.licenseTransfer.deleteMany({ where: { customerId: customer.id } });
       await tx.licenseActivation.deleteMany({ where: { license: { customerId: customer.id } } });
       await tx.license.deleteMany({ where: { customerId: customer.id } });
       await tx.saaSPayment.deleteMany({ where: { order: { customerId: customer.id } } });
       await tx.saaSInvoice.deleteMany({ where: { customerId: customer.id } });
       await tx.saaSOrder.deleteMany({ where: { customerId: customer.id } });
-      await tx.whatsAppMessage.deleteMany({ where: { customerId: customer.id } });
+      await tx.whatsAppMessage.deleteMany({ where: { OR: [{ customerId: customer.id }, { toOrFromNumber: customer.whatsappNumber }] } });
       await tx.saaSSubscription.deleteMany({ where: { customerId: customer.id } });
       await tx.customer.delete({ where: { id: customer.id } });
+
+      if (customer.linkedSchoolId) {
+        const schoolId = customer.linkedSchoolId;
+        const [otherMembers, schoolAudits, schoolFinancials] = await Promise.all([
+          tx.schoolMembership.count({ where: { schoolId, userId: { not: customer.userId } } }),
+          tx.auditLog.count({ where: { schoolId } }),
+          tx.financialEvent.count({ where: { schoolId } }),
+        ]);
+        if (otherMembers === 0 && schoolAudits === 0 && schoolFinancials === 0) {
+          await tx.$executeRaw`SELECT set_config('app.current_school_id', ${schoolId}, true)`;
+          await tx.paymentAllocation.deleteMany({ where: { schoolId } });
+          await tx.payment.deleteMany({ where: { schoolId } });
+          await tx.invoice.deleteMany({ where: { schoolId } });
+          await tx.studentCredit.deleteMany({ where: { schoolId } });
+          await tx.documentSequence.deleteMany({ where: { schoolId } });
+          await tx.studentAttendance.deleteMany({ where: { schoolId } });
+          await tx.student.deleteMany({ where: { schoolId } });
+          await tx.section.deleteMany({ where: { schoolId } });
+          await tx.schoolClass.deleteMany({ where: { schoolId } });
+          await tx.schoolModuleRecord.deleteMany({ where: { schoolId } });
+          await tx.schoolMembership.deleteMany({ where: { schoolId } });
+          await tx.school.delete({ where: { id: schoolId } });
+        }
+      }
+
+      // Remove all PlatformAuditLog rows tied to this customer so zero user trace remains (migration 0006 allows delete).
+      await tx.platformAuditLog.deleteMany({
+        where: { OR: [{ actorId: customer.userId }, { entityId: { in: relatedEntityIds } }] },
+      });
 
       const [memberships, audits, platformAudits, modules] = await Promise.all([
         tx.schoolMembership.count({ where: { userId: customer.userId } }),
@@ -332,7 +380,7 @@ saasSuperAdminRouter.delete('/customers/:id', async (req, res, next) => {
       if (userDeleted) {
         await tx.user.delete({ where: { id: customer.userId } });
       } else {
-        // PlatformAuditLog/AuditLog triggers forbid ON DELETE SET NULL; disable and anonymize to free email for re-signup.
+        // School AuditLog/FinancialEvent triggers forbid ON DELETE SET NULL; disable and anonymize to free email for re-signup.
         await tx.user.update({
           where: { id: customer.userId },
           data: {
@@ -345,15 +393,6 @@ saasSuperAdminRouter.delete('/customers/:id', async (req, res, next) => {
         });
       }
 
-      await recordPlatformAudit(tx, {
-        actorId: req.session.userId!,
-        actorRole: req.session.platformRole ?? 'super_admin',
-        action: 'customer.deleted',
-        entityType: 'customer',
-        entityId: customer.id,
-        metadata: { email: customer.user.email, companyOrSchoolName: customer.companyOrSchoolName, userDeleted },
-        ipAddress: req.ip ?? null,
-      });
       return { id: customer.id, userDeleted };
     });
 
