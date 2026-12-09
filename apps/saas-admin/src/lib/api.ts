@@ -25,8 +25,8 @@ export async function getCsrfToken(forceRefresh = false): Promise<string> {
   if (!pendingCsrfFetch) {
     pendingCsrfFetch = fetch(apiUrl('/api/v1/auth/csrf'), { credentials: 'include' })
       .then(async (response) => {
-        if (!response.ok) throw new Error('Unable to verify this request.');
-        const data = (await response.json()) as { csrfToken: string };
+        const data = (await response.json().catch(() => null)) as { csrfToken?: string } | null;
+        if (!response.ok || !data?.csrfToken) throw new Error('Unable to reach the API server.');
         cachedCsrfToken = data.csrfToken;
         return data.csrfToken;
       })
