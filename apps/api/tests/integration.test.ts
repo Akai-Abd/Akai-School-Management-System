@@ -599,5 +599,26 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
 
     const reportsAfterClear = await (await fetch(`${baseUrl}/api/v1/super-admin/reports`, { headers: { Cookie: saCookie } })).json() as { auditLogs: Array<{ id: string }> };
     assert.equal(reportsAfterClear.auditLogs.length, 0);
+
+    // Super Admin manual license issue reuses an awaiting_installation_id subscription instead of creating a duplicate
+    const awaitingCust = await prisma.customer.create({
+      data: {
+        whatsappNumber: `+9197${String(Date.now()).slice(-8)}`,
+        companyOrSchoolName: 'Awaiting Sub School',
+        user: { create: { name: 'Await User', email: `await-${runId}@example.test`, passwordHash: superHash, platformRole: 'customer' } },
+      },
+    });
+    const awaitingSub = await prisma.saaSSubscription.create({
+      data: { customerId: awaitingCust.id, planId: plansBody.plans[0]!.id, productId: (await prisma.subscriptionPlan.findUniqueOrThrow({ where: { id: plansBody.plans[0]!.id } })).productId, status: 'awaiting_installation_id' },
+    });
+    const issueReuseRes = await fetch(`${baseUrl}/api/v1/super-admin/licenses/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ customerId: awaitingCust.id, planId: plansBody.plans[0]!.id, installationId: 'AKAI-INST-8888-9999-0000', issueType: 'initial' }),
+    });
+    assert.equal(issueReuseRes.status, 201);
+    const issueReuseBody = (await issueReuseRes.json()) as { data: { subscriptionId: string } };
+    assert.equal(issueReuseBody.data.subscriptionId, awaitingSub.id);
+    assert.equal(await prisma.saaSSubscription.count({ where: { customerId: awaitingCust.id } }), 1);
   });
 });

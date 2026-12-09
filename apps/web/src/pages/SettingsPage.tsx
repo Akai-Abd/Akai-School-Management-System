@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiGet, patchApi } from '../lib/api';
+import { generateInstallationId, getStoredInstallationId } from '../lib/format';
 import type { SchoolSettings } from '../types';
 
 const TIMEZONE_OPTIONS = [
@@ -22,6 +23,7 @@ export function SettingsPage({
   onSettingsSaved: (settings: Pick<SchoolSettings, 'name' | 'currency' | 'timezone'>) => void;
 }) {
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
+  const [installationId, setInstallationId] = useState(() => getStoredInstallationId());
   const [message, setMessage] = useState('');
   const [messageTone, setMessageTone] = useState<'info' | 'danger'>('info');
   const [busy, setBusy] = useState(false);
@@ -81,6 +83,35 @@ export function SettingsPage({
         </div>
       </div>
       {message && <div className={`alert alert-${messageTone} mx-3`}>{message}</div>}
+      <div className="mx-3 mb-3 p-3 border rounded d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+          <div className="small fw-semibold">Installation ID</div>
+          <div className="mono small text-secondary">{installationId || 'Not generated yet'}</div>
+        </div>
+        <div className="d-flex gap-2">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary"
+            onClick={() => {
+              const id = generateInstallationId();
+              setInstallationId(id);
+              setMessageTone('info');
+              setMessage(`Generated Installation ID: ${id}`);
+            }}
+          >
+            {installationId ? 'Regenerate ID' : 'Generate Installation ID'}
+          </button>
+          {installationId && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={() => void navigator.clipboard.writeText(installationId).then(() => { setMessageTone('info'); setMessage('Installation ID copied.'); })}
+            >
+              Copy
+            </button>
+          )}
+        </div>
+      </div>
       <form className="settings-form" onSubmit={(event) => void submit(event)}>
         <label className="form-label">
           School name

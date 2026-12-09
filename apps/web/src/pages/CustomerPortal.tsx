@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { apiGet, writeApi } from '../lib/api';
-import { formatPaise } from '../lib/format';
+import { formatPaise, generateInstallationId, getStoredInstallationId, saveStoredInstallationId } from '../lib/format';
 import type { PublicPlan } from '../types';
 
 interface CustomerOverview {
@@ -30,8 +31,13 @@ export function CustomerPortal({
   const [plans, setPlans] = useState<PublicPlan[]>([]);
   const [message, setMessage] = useState('');
   const [tone, setTone] = useState<'info' | 'danger'>('info');
-  const [installIdInput, setInstallIdInput] = useState('');
+  const [installIdInput, setInstallIdInput] = useState(() => getStoredInstallationId());
   const [payOrder, setPayOrder] = useState<CustomerOverview['orders'][number] | null>(null);
+  const [payMethod, setPayMethod] = useState('upi');
+  const [utrInput, setUtrInput] = useState('');
+  const [payPayerUpi, setPayPayerUpi] = useState('');
+  const [payInstallId, setPayInstallId] = useState('');
+  const [upiQrDataUrl, setUpiQrDataUrl] = useState('');
   const [invoiceView, setInvoiceView] = useState<CustomerOverview['orders'][number] | null>(null);
   const [showTransfer, setShowTransfer] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
@@ -54,12 +60,37 @@ export function CustomerPortal({
 
   useEffect(() => { load(); }, [load]);
 
+  const activeSubInstallId = data?.subscriptions[0]?.pendingInstallId ?? '';
+  const paymentInfo = data?.paymentInfo;
+
+  useEffect(() => {
+    if (!payOrder) {
+      setUpiQrDataUrl('');
+      return;
+    }
+    setPayMethod('upi');
+    setUtrInput('');
+    setPayPayerUpi('');
+    setPayInstallId(activeSubInstallId || getStoredInstallationId() || '');
+
+    if (!paymentInfo) return;
+    const upiPayload = payOrder.upiUri
+      || `upi://pay?pa=${encodeURIComponent(paymentInfo.upiVpa)}&pn=${encodeURIComponent(paymentInfo.upiPayeeName)}&am=${(payOrder.totalPaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Order ${payOrder.orderNumber}`)}`;
+    let cancelled = false;
+    void QRCode.toDataURL(upiPayload, { width: 220, margin: 2 })
+      .then((url) => { if (!cancelled) setUpiQrDataUrl(url); })
+      .catch(() => { if (!cancelled) setUpiQrDataUrl(''); });
+    return () => { cancelled = true; };
+  }, [payOrder, activeSubInstallId, paymentInfo]);
+
   async function submitInstallId(subId: string, e: React.FormEvent) {
     e.preventDefault();
     try {
+      const normalized = installIdInput.trim().toUpperCase();
+      saveStoredInstallationId(normalized);
       const res = await writeApi<{ issuedLicense?: { licenseNumber: string } | null; message?: string }>(
         `/api/v1/customer/subscriptions/${subId}/installation-id`,
-        { installationId: installIdInput },
+        { installationId: normalized },
       );
       setInstallIdInput('');
       setTone('info');
@@ -74,13 +105,13 @@ export function CustomerPortal({
   async function submitUtr(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!payOrder) return;
-    const f = new FormData(e.currentTarget);
-    const installId = String(f.get('installationId') ?? '').trim().toUpperCase();
+    const installId = payInstallId.trim().toUpperCase();
+    if (installId) saveStoredInstallationId(installId);
     try {
       await writeApi(`/api/v1/customer/orders/${payOrder.id}/submit-utr`, {
-        method: f.get('method'),
-        utrOrReference: f.get('utrOrReference'),
-        payerUpiId: f.get('payerUpiId') || undefined,
+        method: payMethod,
+        utrOrReference: utrInput,
+        payerUpiId: payPayerUpi || undefined,
         installationId: installId || undefined,
       });
       setPayOrder(null);
@@ -212,6 +243,7 @@ export function CustomerPortal({
                 {(activeSub.status === 'awaiting_installation_id' || activeSub.status === 'pending_payment') && (
                   <form className="d-flex gap-2 flex-wrap" onSubmit={(e) => void submitInstallId(activeSub.id, e)}>
                     <input className="form-control form-control-sm mono flex-grow-1" style={{ minWidth: 180 }} placeholder="AKAI-INST-XXXX-XXXX-XXXX" value={installIdInput} onChange={(e) => setInstallIdInput(e.target.value.toUpperCase())} required />
+                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setInstallIdInput(generateInstallationId())}>Generate ID</button>
                     <button className="btn btn-sm btn-primary">Submit ID</button>
                   </form>
                 )}
@@ -308,6 +340,13 @@ export function CustomerPortal({
             </div>
             <div className="upi-box mb-3">
               <div className="small text-secondary">Payee: <b>{data.paymentInfo.upiPayeeName}</b></div>
+              {upiQrDataUrl && (
+                <div className="bg-white text-dark rounded-3 p-3 my-2 text-center border">
+                  <img src={upiQrDataUrl} alt={`UPI QR Code for ${data.paymentInfo.upiVpa}`} width={190} height={190} className="d-block mx-auto" />
+                  <div className="mono small fw-semibold mt-1">UPI ID: {data.paymentInfo.upiVpa}</div>
+                  <div className="text-muted" style={{ fontSize: 11 }}>Scan to pay {formatPaise(payOrder.totalPaise)} with any UPI app</div>
+                </div>
+              )}
               <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 my-1">
                 <span className="mono fw-bold fs-6 text-break">{data.paymentInfo.upiVpa}</span>
                 <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => void navigator.clipboard.writeText(data.paymentInfo!.upiVpa)}>Copy UPI ID</button>
@@ -318,7 +357,20 @@ export function CustomerPortal({
               <div className="d-flex gap-2 mt-2 flex-wrap">
                 {payOrder.upiUri && <a href={payOrder.upiUri} className="btn btn-sm btn-primary">Open UPI App</a>}
                 <a
-                  href={`https://wa.me/${data.paymentInfo.whatsappSupportNumber.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hi Akai Billing, I paid ${formatPaise(payOrder.totalPaise)} for Order ${payOrder.orderNumber}.`)}`}
+                  href={`https://wa.me/${data.paymentInfo.whatsappSupportNumber.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                    [
+                      'Hello Akai Billing,',
+                      `Customer: ${data.customer.companyOrSchoolName} (${data.customer.user.name})`,
+                      `Email: ${data.customer.user.email}`,
+                      `WhatsApp: ${data.customer.whatsappNumber}`,
+                      `Order: ${payOrder.orderNumber} (${payOrder.plan.name})`,
+                      `Amount: ${formatPaise(payOrder.totalPaise)}`,
+                      `Method: ${payMethod.toUpperCase()}`,
+                      `UTR / Ref: ${utrInput.trim() || 'Pending'}`,
+                      ...(payPayerUpi.trim() ? [`Payer UPI ID: ${payPayerUpi.trim()}`] : []),
+                      `Installation ID: ${payInstallId.trim() || activeSub?.pendingInstallId || 'Not provided yet'}`,
+                    ].join('\n'),
+                  )}`}
                   target="_blank"
                   rel="noreferrer"
                   className="btn btn-sm btn-outline-success"
@@ -327,10 +379,16 @@ export function CustomerPortal({
                 </a>
               </div>
             </div>
-            <label className="form-label">Payment Method<select name="method" className="form-select"><option value="upi">UPI</option><option value="qr">UPI QR</option><option value="bank_transfer">Bank Transfer (NEFT/IMPS)</option></select></label>
-            <label className="form-label">UTR / Transaction Reference<input name="utrOrReference" className="form-control mono" placeholder="e.g. 431209876543" required minLength={4} /></label>
-            <label className="form-label">Your UPI ID (optional)<input name="payerUpiId" className="form-control mono" placeholder="yourname@okicici" /></label>
-            <label className="form-label">Installation ID (optional — auto-issues key on approval)<input name="installationId" className="form-control mono" placeholder="AKAI-INST-XXXX-XXXX-XXXX" defaultValue={activeSub?.pendingInstallId ?? ''} onChange={(e) => { e.target.value = e.target.value.toUpperCase(); }} /></label>
+            <label className="form-label">Payment Method<select name="method" className="form-select" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}><option value="upi">UPI</option><option value="qr">UPI QR</option><option value="bank_transfer">Bank Transfer (NEFT/IMPS)</option></select></label>
+            <label className="form-label">UTR / Transaction Reference<input name="utrOrReference" className="form-control mono" placeholder="e.g. 431209876543" value={utrInput} onChange={(e) => setUtrInput(e.target.value)} required minLength={4} /></label>
+            <label className="form-label">Your UPI ID (optional)<input name="payerUpiId" className="form-control mono" placeholder="yourname@okicici" value={payPayerUpi} onChange={(e) => setPayPayerUpi(e.target.value)} /></label>
+            <div className="form-label">
+              Installation ID (optional — auto-issues key on approval)
+              <div className="d-flex gap-2 mt-1">
+                <input name="installationId" className="form-control mono mt-0" placeholder="AKAI-INST-XXXX-XXXX-XXXX" value={payInstallId} onChange={(e) => setPayInstallId(e.target.value.toUpperCase())} />
+                <button type="button" className="btn btn-sm btn-outline-secondary text-nowrap" onClick={() => setPayInstallId(generateInstallationId())}>Generate ID</button>
+              </div>
+            </div>
             <div className="dialog-actions">
               <button type="button" className="btn btn-light" onClick={() => setPayOrder(null)}>Cancel</button>
               <button className="btn btn-primary">Submit UTR for Verification</button>

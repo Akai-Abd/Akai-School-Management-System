@@ -600,15 +600,28 @@ saasSuperAdminRouter.post('/licenses/issue', async (req, res, next) => {
     const license = await prisma.$transaction(async (tx) => {
       let subId = parsed.data.subscriptionId;
       if (!subId) {
-        const sub = await tx.saaSSubscription.create({
-          data: {
-            customerId: customer.id,
-            planId: plan.id,
-            productId: plan.productId,
-            status: 'awaiting_installation_id',
-          },
-        });
-        subId = sub.id;
+        const existingAwaiting =
+          (await tx.saaSSubscription.findFirst({
+            where: { customerId: customer.id, planId: plan.id, status: 'awaiting_installation_id' },
+            orderBy: { createdAt: 'desc' },
+          })) ??
+          (await tx.saaSSubscription.findFirst({
+            where: { customerId: customer.id, status: 'awaiting_installation_id' },
+            orderBy: { createdAt: 'desc' },
+          }));
+        if (existingAwaiting) {
+          subId = existingAwaiting.id;
+        } else {
+          const sub = await tx.saaSSubscription.create({
+            data: {
+              customerId: customer.id,
+              planId: plan.id,
+              productId: plan.productId,
+              status: 'awaiting_installation_id',
+            },
+          });
+          subId = sub.id;
+        }
       }
       return issueLicenseInTx(tx, {
         customerId: customer.id,

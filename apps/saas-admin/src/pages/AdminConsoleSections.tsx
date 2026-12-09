@@ -175,12 +175,159 @@ function ConfirmPaymentModal({
   );
 }
 
+type IssueCustomerOption = {
+  id: string;
+  companyOrSchoolName: string;
+  subscriptions?: Array<{ id: string; planId: string; status: string; pendingInstallId?: string | null }>;
+};
+
+type IssueLicenseTarget = {
+  customerId?: string;
+  planId?: string;
+  subscriptionId?: string | null;
+  installationId?: string | null;
+  issueType?: 'manual' | 'replacement' | 'initial';
+};
+
+function IssueLicenseModal({
+  target,
+  customers: initialCustomers,
+  plans: initialPlans,
+  onClose,
+  onIssued,
+  onToast,
+}: {
+  target: IssueLicenseTarget;
+  customers?: IssueCustomerOption[];
+  plans?: Array<{ id: string; name: string }>;
+  onClose: () => void;
+  onIssued: (licenseKey: string) => void;
+  onToast: (msg: string, tone?: 'info' | 'danger') => void;
+}) {
+  const [customers, setCustomers] = useState<IssueCustomerOption[]>(() => initialCustomers ?? getCachedApi<{ data: IssueCustomerOption[] }>('/api/v1/super-admin/customers')?.data ?? []);
+  const [plans, setPlans] = useState<Array<{ id: string; name: string }>>(() => initialPlans ?? getCachedApi<{ plans: Array<{ id: string; name: string }> }>('/api/v1/super-admin/plans')?.plans ?? []);
+  const [customerId, setCustomerId] = useState(target.customerId ?? '');
+  const [planId, setPlanId] = useState(target.planId ?? '');
+  const [subscriptionId, setSubscriptionId] = useState(target.subscriptionId ?? '');
+  const [installationId, setInstallationId] = useState((target.installationId ?? '').toUpperCase());
+  const [issueType, setIssueType] = useState<'manual' | 'replacement' | 'initial'>(target.issueType ?? 'manual');
+  const [customDate, setCustomDate] = useState('');
+  const [reason, setReason] = useState('Issued from Super Admin Console');
+
+  useEffect(() => {
+    if (initialCustomers?.length && initialPlans?.length) return;
+    Promise.all([
+      initialCustomers?.length ? Promise.resolve(null) : apiGet<{ data: IssueCustomerOption[] }>('/api/v1/super-admin/customers'),
+      initialPlans?.length ? Promise.resolve(null) : apiGet<{ plans: Array<{ id: string; name: string }> }>('/api/v1/super-admin/plans'),
+    ])
+      .then(([c, p]) => {
+        if (c?.data) setCustomers(c.data);
+        if (p?.plans) setPlans(p.plans);
+      })
+      .catch((e: Error) => onToast(e.message, 'danger'));
+  }, [initialCustomers, initialPlans, onToast]);
+
+  const applyCustomerAwaitingSub = useCallback((nextCustomerId: string, list: IssueCustomerOption[]) => {
+    const cust = list.find((c) => c.id === nextCustomerId);
+    const awaiting = cust?.subscriptions?.find((s) => s.status === 'awaiting_installation_id');
+    if (awaiting) {
+      setSubscriptionId(awaiting.id);
+      setPlanId(awaiting.planId);
+      if (awaiting.pendingInstallId) setInstallationId(awaiting.pendingInstallId.toUpperCase());
+      setIssueType('initial');
+    } else {
+      setSubscriptionId('');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!customerId && customers.length) {
+      const firstId = customers[0]!.id;
+      setCustomerId(firstId);
+      applyCustomerAwaitingSub(firstId, customers);
+    }
+  }, [customerId, customers, applyCustomerAwaitingSub]);
+
+  useEffect(() => {
+    if (!planId && plans.length) setPlanId(plans[0]!.id);
+  }, [planId, plans]);
+
+  async function submitIssue(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const res = await writeApi<{ data: { licenseKey: string } }>('/api/v1/super-admin/licenses/issue', {
+        customerId,
+        planId,
+        ...(subscriptionId ? { subscriptionId } : {}),
+        installationId,
+        issueType,
+        ...(customDate ? { customExpiresAt: new Date(`${customDate}T23:59:59.000Z`).toISOString() } : {}),
+        reason: reason.trim() || 'Manual issue by Super Admin',
+      });
+      onIssued(res.data.licenseKey);
+      onClose();
+      onToast('Signed ECDSA P-256 license issued and sent to customer WhatsApp.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Issue failed.', 'danger');
+    }
+  }
+
+  return (
+    <div className="modal-overlay">
+      <form className="modal-box" onSubmit={(e) => void submitIssue(e)}>
+        <div className="panel-head"><h2>Issue Signed ECDSA P-256 License</h2><button type="button" className="btn-close" onClick={onClose} /></div>
+        <div className="mb-3">
+          <label className="form-label small">Customer</label>
+          <select
+            className="form-select"
+            value={customerId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setCustomerId(nextId);
+              applyCustomerAwaitingSub(nextId, customers);
+            }}
+            required
+          >
+            {customers.map((c) => <option key={c.id} value={c.id}>{c.companyOrSchoolName}</option>)}
+          </select>
+        </div>
+        <div className="mb-3">
+          <label className="form-label small">Plan</label>
+          <select className="form-select" value={planId} onChange={(e) => setPlanId(e.target.value)} required>
+            {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+        {subscriptionId && (
+          <div className="alert alert-info py-2 small mb-3">Activating customer&apos;s existing paid subscription (<span className="mono">{subscriptionId.slice(0, 8)}</span>).</div>
+        )}
+        <div className="mb-3">
+          <label className="form-label small">Installation ID</label>
+          <input className="form-control mono" placeholder="AKAI-INST-1234-ABCD-5678" value={installationId} onChange={(e) => setInstallationId(e.target.value.toUpperCase())} required />
+        </div>
+        <div className="grid-2 mb-3">
+          <div>
+            <label className="form-label small">Issue Type</label>
+            <select className="form-select" value={issueType} onChange={(e) => setIssueType(e.target.value as 'manual' | 'replacement' | 'initial')}>
+              <option value="initial">Initial</option>
+              <option value="manual">Manual</option>
+              <option value="replacement">Replacement</option>
+            </select>
+          </div>
+          <div><label className="form-label small">Custom Expiry Date (optional)</label><input type="date" className="form-control" value={customDate} onChange={(e) => setCustomDate(e.target.value)} /></div>
+        </div>
+        <div className="mb-3"><label className="form-label small">Reason</label><input className="form-control" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+        <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={onClose}>Cancel</button><button className="btn btn-primary">Sign &amp; Deliver</button></div>
+      </form>
+    </div>
+  );
+}
+
 export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
   type CustomerRow = {
     id: string; companyOrSchoolName: string; whatsappNumber: string; gstin: string | null; status: 'active' | 'suspended';
     user: { name: string; email: string };
     _count: { orders: number; licenses: number };
-    subscriptions: Array<{ status: string; expiresAt: string | null; pendingInstallId?: string | null; plan: { name: string } }>;
+    subscriptions: Array<{ id: string; planId: string; status: string; expiresAt: string | null; pendingInstallId?: string | null; plan: { name: string } }>;
   };
   type CustomerDetail = CustomerRow & {
     billingAddress: string | null;
@@ -197,6 +344,7 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
   const [rows, setRows] = useState<CustomerRow[]>(() => getCachedApi<{ data: CustomerRow[] }>('/api/v1/super-admin/customers?q=')?.data ?? []);
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [confirmingOrder, setConfirmingOrder] = useState<ConfirmOrderTarget | null>(null);
+  const [issuingTarget, setIssuingTarget] = useState<IssueLicenseTarget | null>(null);
 
   const load = useCallback(() => {
     apiGet<{ data: CustomerRow[] }>(`/api/v1/super-admin/customers?q=${encodeURIComponent(q)}`)
@@ -275,6 +423,21 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
                   <td><span className={`badge-pill ${c.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{c.status}</span></td>
                   <td className="d-flex gap-1 flex-wrap">
                     <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => loadDetail(c.id)}>Details</button>
+                    {sub?.status === 'awaiting_installation_id' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => setIssuingTarget({
+                          customerId: c.id,
+                          planId: sub.planId,
+                          subscriptionId: sub.id,
+                          installationId: sub.pendingInstallId ?? null,
+                          issueType: 'initial',
+                        })}
+                      >
+                        Issue Key
+                      </button>
+                    )}
                     <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => void toggleStatus(c.id, c.status)}>
                       {c.status === 'active' ? 'Suspend' : 'Activate'}
                     </button>
@@ -305,11 +468,28 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
               <div className="col-sm-6"><b>WhatsApp:</b> <span className="mono">{detail.whatsappNumber}</span></div>
               <div className="col-sm-6"><b>GSTIN:</b> <span className="mono">{detail.gstin || '—'}</span></div>
               <div className="col-12"><b>Address / City:</b> {detail.billingAddress || '—'}</div>
-              <div className="col-12">
-                <b>Subscription:</b>{' '}
-                {detail.subscriptions[0]
-                  ? `${detail.subscriptions[0].plan.name} · ${detail.subscriptions[0].status.replace(/_/g, ' ')}${detail.subscriptions[0].pendingInstallId ? ` · Install ID: ${detail.subscriptions[0].pendingInstallId}` : ''}${detail.subscriptions[0].expiresAt ? ` · Expires ${detail.subscriptions[0].expiresAt.slice(0, 10)}` : ''}`
-                  : 'None'}
+              <div className="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                  <b>Subscription:</b>{' '}
+                  {detail.subscriptions[0]
+                    ? `${detail.subscriptions[0].plan.name} · ${detail.subscriptions[0].status.replace(/_/g, ' ')}${detail.subscriptions[0].pendingInstallId ? ` · Install ID: ${detail.subscriptions[0].pendingInstallId}` : ''}${detail.subscriptions[0].expiresAt ? ` · Expires ${detail.subscriptions[0].expiresAt.slice(0, 10)}` : ''}`
+                    : 'None'}
+                </div>
+                {detail.subscriptions[0]?.status === 'awaiting_installation_id' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setIssuingTarget({
+                      customerId: detail.id,
+                      planId: detail.subscriptions[0]!.planId,
+                      subscriptionId: detail.subscriptions[0]!.id,
+                      installationId: detail.subscriptions[0]!.pendingInstallId ?? null,
+                      issueType: 'initial',
+                    })}
+                  >
+                    Issue Key
+                  </button>
+                )}
               </div>
             </div>
 
@@ -388,6 +568,19 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
           order={confirmingOrder}
           onClose={() => setConfirmingOrder(null)}
           onConfirmed={() => {
+            load();
+            if (detail) loadDetail(detail.id);
+          }}
+          onToast={onToast}
+        />
+      )}
+
+      {issuingTarget && (
+        <IssueLicenseModal
+          target={issuingTarget}
+          customers={rows}
+          onClose={() => setIssuingTarget(null)}
+          onIssued={() => {
             load();
             if (detail) loadDetail(detail.id);
           }}
@@ -649,14 +842,15 @@ export function UpiConfigSection({ onToast }: { onToast: (msg: string, tone?: 'i
 export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info' | 'danger') => void }) {
   type OrderRow = {
     id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string; whatsappNumber: string;
-    customer: { companyOrSchoolName: string; user: { email: string } };
+    customer: { id: string; companyOrSchoolName: string; user: { email: string } };
     subscription?: { id: string; status: string; pendingInstallId: string | null } | null;
-    plan: { name: string };
+    plan: { id: string; name: string };
     payments: Array<{ id: string; utrOrReference: string; method: string; status: string }>;
   };
   const [statusFilter, setStatusFilter] = useState('');
   const [orders, setOrders] = useState<OrderRow[]>(() => getCachedApi<{ data: OrderRow[] }>('/api/v1/super-admin/orders')?.data ?? []);
   const [confirmingOrder, setConfirmingOrder] = useState<ConfirmOrderTarget | null>(null);
+  const [issuingTarget, setIssuingTarget] = useState<IssueLicenseTarget | null>(null);
 
   const load = useCallback(() => {
     apiGet<{ data: typeof orders }>(`/api/v1/super-admin/orders${statusFilter ? `?status=${statusFilter}` : ''}`)
@@ -752,6 +946,21 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
                     {o.status !== 'paid' && (
                       <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void deleteOrder(o.id)}>Delete</button>
                     )}
+                    {o.status === 'paid' && o.subscription?.status === 'awaiting_installation_id' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => setIssuingTarget({
+                          customerId: o.customer.id,
+                          planId: o.plan.id,
+                          subscriptionId: o.subscription!.id,
+                          installationId: o.subscription!.pendingInstallId,
+                          issueType: 'initial',
+                        })}
+                      >
+                        Issue Key
+                      </button>
+                    )}
                     {o.status === 'paid' && (
                       <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => void refundOrder(o.id)}>Refund</button>
                     )}
@@ -769,6 +978,15 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
           order={confirmingOrder}
           onClose={() => setConfirmingOrder(null)}
           onConfirmed={load}
+          onToast={onToast}
+        />
+      )}
+
+      {issuingTarget && (
+        <IssueLicenseModal
+          target={issuingTarget}
+          onClose={() => setIssuingTarget(null)}
+          onIssued={() => load()}
           onToast={onToast}
         />
       )}
@@ -791,7 +1009,7 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
   const cachedLicenses = getCachedApi<{ data: LicenseRow[]; transfers: TransferRow[] }>('/api/v1/super-admin/licenses?q=');
   const [licenses, setLicenses] = useState<LicenseRow[]>(() => cachedLicenses?.data ?? []);
   const [transfers, setTransfers] = useState<TransferRow[]>(() => cachedLicenses?.transfers ?? []);
-  const [customers, setCustomers] = useState<Array<{ id: string; companyOrSchoolName: string }>>(() => getCachedApi<{ data: Array<{ id: string; companyOrSchoolName: string }> }>('/api/v1/super-admin/customers')?.data ?? []);
+  const [customers, setCustomers] = useState<IssueCustomerOption[]>(() => getCachedApi<{ data: IssueCustomerOption[] }>('/api/v1/super-admin/customers')?.data ?? []);
   const [plans, setPlans] = useState<Array<{ id: string; name: string }>>(() => getCachedApi<{ plans: Array<{ id: string; name: string }> }>('/api/v1/super-admin/plans')?.plans ?? []);
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
@@ -813,7 +1031,7 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
 
   useEffect(() => {
     Promise.all([
-      apiGet<{ data: typeof customers }>('/api/v1/super-admin/customers'),
+      apiGet<{ data: IssueCustomerOption[] }>('/api/v1/super-admin/customers'),
       apiGet<{ plans: typeof plans }>('/api/v1/super-admin/plans'),
     ])
       .then(([c, p]) => {
@@ -822,28 +1040,6 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
       })
       .catch((e: Error) => onToast(e.message, 'danger'));
   }, [onToast]);
-
-  async function issueKey(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const customDate = String(f.get('customDate') ?? '').trim();
-    try {
-      const res = await writeApi<{ data: { licenseKey: string } }>('/api/v1/super-admin/licenses/issue', {
-        customerId: f.get('customerId'),
-        planId: f.get('planId'),
-        installationId: f.get('installationId'),
-        issueType: f.get('issueType'),
-        ...(customDate ? { customExpiresAt: new Date(`${customDate}T23:59:59.000Z`).toISOString() } : {}),
-        reason: f.get('reason') || 'Manual issue by Super Admin',
-      });
-      setShowIssueModal(false);
-      setSelectedKey(res.data.licenseKey);
-      onToast('Signed ECDSA P-256 license issued and sent to customer WhatsApp.');
-      load();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Issue failed.', 'danger');
-    }
-  }
 
   async function transferKey(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -954,20 +1150,17 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
       </div>
 
       {showIssueModal && (
-        <div className="modal-overlay">
-          <form className="modal-box" onSubmit={(e) => void issueKey(e)}>
-            <div className="panel-head"><h2>Issue Signed ECDSA P-256 License</h2><button type="button" className="btn-close" onClick={() => setShowIssueModal(false)} /></div>
-            <div className="mb-3"><label className="form-label small">Customer</label><select name="customerId" className="form-select" required>{customers.map((c) => <option key={c.id} value={c.id}>{c.companyOrSchoolName}</option>)}</select></div>
-            <div className="mb-3"><label className="form-label small">Plan</label><select name="planId" className="form-select" required>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-            <div className="mb-3"><label className="form-label small">Installation ID</label><input name="installationId" className="form-control mono" placeholder="AKAI-INST-1234-ABCD-5678" required /></div>
-            <div className="grid-2 mb-3">
-              <div><label className="form-label small">Issue Type</label><select name="issueType" className="form-select"><option value="manual">Manual</option><option value="replacement">Replacement</option><option value="initial">Initial</option></select></div>
-              <div><label className="form-label small">Custom Expiry Date (optional)</label><input name="customDate" type="date" className="form-control" /></div>
-            </div>
-            <div className="mb-3"><label className="form-label small">Reason</label><input name="reason" className="form-control" defaultValue="Issued from Super Admin Console" /></div>
-            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setShowIssueModal(false)}>Cancel</button><button className="btn btn-primary">Sign & Deliver</button></div>
-          </form>
-        </div>
+        <IssueLicenseModal
+          target={{}}
+          customers={customers}
+          plans={plans}
+          onClose={() => setShowIssueModal(false)}
+          onIssued={(licenseKey) => {
+            setSelectedKey(licenseKey);
+            load();
+          }}
+          onToast={onToast}
+        />
       )}
 
       {showTransferModal && (

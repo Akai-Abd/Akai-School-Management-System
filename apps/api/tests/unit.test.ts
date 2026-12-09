@@ -26,7 +26,7 @@ import { extractUpcomingEvents, schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
 import { TAB_PATHS, pathToPublicPage, pathToTab, publicPageToPath, tabToPath } from '../../web/src/lib/routes.js';
 import { DEMO_STUDENTS, DEMO_WORKSPACES } from '../../web/src/lib/demo-data.js';
-import { formatCurrency, formatPaise } from '../../web/src/lib/format.js';
+import { formatCurrency, formatPaise, generateInstallationId } from '../../web/src/lib/format.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
 import { seedUserSchema } from '../src/lib/user-seed.js';
 
@@ -305,4 +305,9 @@ test('getSessionCookieOptions switches cleanly between localhost HTTP and Render
     sameSite: 'none',
     domain: '.example.com',
   });
+});
+
+test('generateInstallationId produces a valid Installation ID', () => {
+  const id = generateInstallationId();
+  assert.equal(installationIdSchema.safeParse(id).success, true);
 });
