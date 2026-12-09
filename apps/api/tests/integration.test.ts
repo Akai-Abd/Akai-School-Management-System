@@ -494,10 +494,13 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     assert.equal(delPending.status, 200);
 
     // Register a second school user with billingAddress, submit UTR + Installation ID together, approve in 1 step, then delete customer
+    const csrf2Init = await fetch(`${baseUrl}/api/v1/auth/csrf`);
+    const reg2InitCookie = csrf2Init.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const { csrfToken: reg2InitCsrf } = (await csrf2Init.json()) as { csrfToken: string };
     const cust2Email = `school2-${runId}@example.test`;
     const reg2Res = await fetch(`${baseUrl}/api/v1/public/register`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: regCookie, 'X-CSRF-Token': regCsrf },
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: reg2InitCookie, 'X-CSRF-Token': reg2InitCsrf },
       body: JSON.stringify({
         name: 'School Admin Two',
         companyOrSchoolName: 'Beta High School',
