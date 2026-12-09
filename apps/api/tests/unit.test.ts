@@ -4,7 +4,7 @@ import { currencyAmountSchema } from '@akai/contracts';
 import { parseTrustProxy } from '../src/lib/http.js';
 import { schoolLocalDate } from '../src/lib/date.js';
 import { escapeCsvCell, parseCsv } from '../../web/src/lib/csv.js';
-import { TAB_PATHS, pathToTab, tabToPath } from '../../web/src/lib/routes.js';
+import { TAB_PATHS, pathToPublicPage, pathToTab, publicPageToPath, tabToPath } from '../../web/src/lib/routes.js';
 import { initialSetupSchema } from '../src/lib/initial-setup.js';
 
 test('parseTrustProxy handles empty, numeric hop counts, and CIDR lists', () => {
@@ -95,4 +95,10 @@ test('tab route helpers round-trip all tabs and normalize paths', () => {
   assert.equal(pathToTab('/overview'), 'Overview');
   assert.equal(pathToTab('/unknown-path'), 'Overview');
   assert.equal(tabToPath('Unknown'), '/');
+  assert.equal(pathToPublicPage('/guide/'), 'guide');
+  assert.equal(pathToPublicPage('/FAQ'), 'faq');
+  assert.equal(pathToPublicPage('/students'), 'login');
+  assert.equal(publicPageToPath('guide'), '/guide');
+  assert.equal(publicPageToPath('faq'), '/faq');
+  assert.equal(publicPageToPath('login'), '/');
 });

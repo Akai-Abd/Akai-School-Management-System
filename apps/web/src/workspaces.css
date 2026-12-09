@@ -138,8 +138,28 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
 .theme-toggle:hover { background: var(--accent-soft); color: var(--accent-ink); border-color: color-mix(in srgb, var(--purple) 25%, var(--line)); }
 .theme-toggle i { font-size: 14px; }
 
-.login-shell { position: relative; background: radial-gradient(ellipse at 50% 35%, var(--surface), var(--canvas) 72%); }
+.login-shell { position: relative; padding: 72px 16px 32px; background: radial-gradient(ellipse at 50% 35%, var(--surface), var(--canvas) 72%); }
 .login-theme-toggle { position: absolute; right: 28px; top: 24px; }
+.login-doc-card { width: min(860px, calc(100% - 32px)); }
+.login-doc-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.login-doc-header .brand { padding: 0; }
+.login-doc-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.login-doc-body .eyebrow { margin-bottom: 8px; }
+.login-doc-lead { font-size: 14px; color: var(--muted); margin: 0 0 20px; }
+.login-doc-h2 { font-size: 15px; font-weight: 700; margin: 22px 0 10px; color: var(--ink); }
+.login-doc-list { display: flex; flex-direction: column; gap: 10px; }
+.login-doc-item { margin: 0; font-size: 13px; line-height: 1.55; }
+.login-doc-item b { color: var(--ink); }
+.login-doc-table { min-width: 560px; }
+.login-doc-table th { font-size: 11px; color: var(--muted); }
+.login-doc-table td { font-size: 13px; color: var(--muted); vertical-align: top; }
+.login-doc-table td b { color: var(--ink); font-weight: 600; }
+.login-faq-item { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.login-faq-item h2 { font-size: 14px; font-weight: 700; margin: 0 0 6px; color: var(--ink); }
+.login-faq-item p { font-size: 13px; color: var(--muted); margin: 0; line-height: 1.6; }
+.login-doc-links { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 8px; }
+.login-doc-links button { border: 0; padding: 2px; background: transparent; color: var(--accent-ink); font-size: 12px; font-weight: 600; }
+.login-doc-links button:hover { text-decoration: underline; }
 .login-card .eyebrow { font-size: 11px; }
 .login-card h1 { font-size: 26px; }
 .login-card > p { font-size: 14px; color: var(--muted); }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from '../lib/api';
+import { pathToPublicPage, publicPageToPath, type PublicPage } from '../lib/routes';
+import { LoginInfoPages } from './LoginInfoPages';
 
 function toSlug(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
@@ -33,6 +35,29 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
   const [adminName, setAdminName] = useState('');
   const [resetToken, setResetToken] = useState(initialToken);
   const [resetMode, setResetMode] = useState<'login' | 'request' | 'complete' | 'setup'>(initialToken ? 'complete' : 'login');
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [publicPage, setPublicPage] = useState<PublicPage>(() => (initialToken ? 'login' : pathToPublicPage(window.location.pathname)));
+
+  function navigatePublic(target: PublicPage) {
+    const path = publicPageToPath(target);
+    if (window.location.pathname !== path) window.history.pushState({}, '', path);
+    setPublicPage(target);
+  }
+
+  useEffect(() => {
+    const onPopState = () => setPublicPage(pathToPublicPage(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title =
+      publicPage === 'guide'
+        ? 'User Guide & Roles — Akai'
+        : publicPage === 'faq'
+          ? 'FAQ — Akai'
+          : 'Akai — School management';
+  }, [publicPage]);
 
   useEffect(() => {
     if (initialToken) return;
@@ -40,7 +65,10 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
     fetch('/api/v1/auth/setup', { credentials: 'include' })
       .then(async (r) => (r.ok ? ((await r.json()) as { setupRequired?: boolean }) : null))
       .then((data) => {
-        if (!cancelled && data?.setupRequired) setResetMode('setup');
+        if (!cancelled && data?.setupRequired) {
+          setSetupRequired(true);
+          setResetMode('setup');
+        }
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
@@ -176,6 +204,13 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
         <i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} />
         <span>{theme === 'light' ? 'Dark' : 'Light'} mode</span>
       </button>
+      {publicPage !== 'login' ? (
+        <LoginInfoPages
+          page={publicPage}
+          backLabel={setupRequired ? 'Back to setup' : 'Back to sign in'}
+          onNavigate={navigatePublic}
+        />
+      ) : (
       <div className="login-card">
         <div className="brand login-brand">
           <span className="brand-mark">a</span>
@@ -280,8 +315,16 @@ export function LoginPage({ theme, onToggleTheme }: { theme: 'light' | 'dark'; o
             </button>
           </form>
         )}
-        <div className="login-foot">Secure access for your school community</div>
+        <div className="login-foot">
+          <div>Secure access for your school community</div>
+          <div className="login-doc-links">
+            <button type="button" onClick={() => navigatePublic('guide')}>User Guide &amp; Roles</button>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={() => navigatePublic('faq')}>FAQ</button>
+          </div>
+        </div>
       </div>
+      )}
     </div>
   );
 }

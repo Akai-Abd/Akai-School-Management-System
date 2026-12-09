@@ -33,3 +33,16 @@ export function pathToTab(pathname: string): string {
   const normalized = pathname.toLowerCase().replace(/\/+$/, '') || '/';
   return PATH_TO_TAB[normalized] ?? 'Overview';
 }
+
+export type PublicPage = 'login' | 'guide' | 'faq';
+
+export function pathToPublicPage(pathname: string): PublicPage {
+  const normalized = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (normalized === '/guide') return 'guide';
+  if (normalized === '/faq') return 'faq';
+  return 'login';
+}
+
+export function publicPageToPath(page: PublicPage): string {
+  return page === 'login' ? '/' : `/${page}`;
+}
