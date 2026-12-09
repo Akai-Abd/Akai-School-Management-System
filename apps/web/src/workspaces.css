@@ -101,11 +101,11 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
 .nav-link i { font-size: 17px; }
 .nav-link:hover { background: var(--surface-soft); color: var(--accent-ink); }
 .nav-link.selected, .nav-link.selected i { background: var(--accent-soft); color: var(--accent-ink); }
-.help-card { background: var(--canvas); border-color: var(--line); margin: 6px 2px 8px; padding: 8px 10px; border-radius: 8px; }
-.help-icon { display: inline-block; font-size: 13px; margin: 0 5px 0 0; vertical-align: -1px; }
-.help-card b { font-size: 11px; line-height: 1.2; }
-.help-card p { font-size: 10px; margin: 2px 0 4px; line-height: 1.3; }
-.help-card button { color: var(--accent-ink); font-size: 10px; }
+.help-card { background: var(--canvas); border-color: var(--line); margin: 4px 2px 6px; padding: 6px 8px; border-radius: 8px; display: flex; align-items: center; gap: 6px; }
+.help-icon { display: inline-flex; font-size: 12px; margin: 0; flex: none; }
+.help-card b { font-size: 11px; line-height: 1.2; white-space: nowrap; }
+.help-card p { display: none; }
+.help-card button { color: var(--accent-ink); font-size: 10px; margin-left: auto; white-space: nowrap; }
 .text-button, .table-footer button { color: var(--accent-ink); font-size: 12px; }
 
 .breadcrumb { font-size: 13px; color: var(--muted); }
@@ -249,7 +249,7 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
   .brand { padding: 0 6px; font-size: 20px; }
   .brand > span:not(.brand-mark), .brand small, .school-copy, .school-switch > i, .side-label, .nav-link span, .help-card, .profile > span:nth-child(2), .profile > i { display: flex; }
   .brand > span:not(.brand-mark) { display: block; }
-  .brand small, .side-label, .help-card { display: block; }
+  .brand small, .side-label { display: block; }
   .nav-link span { display: inline; }
   .school-switch { justify-content: flex-start; padding: 10px; margin: 20px 2px 18px; }
   .school-monogram { width: 36px; }
