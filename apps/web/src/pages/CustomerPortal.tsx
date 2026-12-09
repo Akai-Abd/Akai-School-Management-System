@@ -68,7 +68,10 @@ export function CustomerPortal({
   const activeSubInstallId = data?.subscriptions[0]?.pendingInstallId ?? '';
   const paymentInfo = data?.paymentInfo;
 
+  const modalOpen = Boolean(payOrder || showTransfer || showUpgrade || showProfile);
+
   useEffect(() => {
+    if (modalOpen) return;
     if (activeSubStatus !== 'pending_payment' && activeSubStatus !== 'awaiting_installation_id') return;
     const onFocus = () => load();
     window.addEventListener('focus', onFocus);
@@ -77,19 +80,21 @@ export function CustomerPortal({
       window.removeEventListener('focus', onFocus);
       window.clearInterval(timer);
     };
-  }, [activeSubStatus, load]);
+  }, [activeSubStatus, modalOpen, load]);
 
-  useEffect(() => {
-    if (!payOrder) {
-      setUpiQrDataUrl('');
-      return;
-    }
+  function openPayOrder(order: CustomerOverview['orders'][number]) {
     setPayMethod('upi');
     setUtrInput('');
     setPayPayerUpi('');
     setPayInstallId(activeSubInstallId || getStoredInstallationId() || '');
+    setPayOrder(order);
+  }
 
-    if (!paymentInfo) return;
+  useEffect(() => {
+    if (!payOrder || !paymentInfo) {
+      setUpiQrDataUrl('');
+      return;
+    }
     const upiPayload = payOrder.upiUri
       || `upi://pay?pa=${encodeURIComponent(paymentInfo.upiVpa)}&pn=${encodeURIComponent(paymentInfo.upiPayeeName)}&am=${(payOrder.totalPaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Order ${payOrder.orderNumber}`)}`;
     let cancelled = false;
@@ -97,7 +102,7 @@ export function CustomerPortal({
       .then((url) => { if (!cancelled) setUpiQrDataUrl(url); })
       .catch(() => { if (!cancelled) setUpiQrDataUrl(''); });
     return () => { cancelled = true; };
-  }, [payOrder, activeSubInstallId, paymentInfo]);
+  }, [payOrder, paymentInfo]);
 
   async function submitInstallId(subId: string, e: React.FormEvent) {
     e.preventDefault();
@@ -340,7 +345,7 @@ export function CustomerPortal({
                     <td className="mono small">{o.payments[0] ? `${o.payments[0].utrOrReference} (${o.payments[0].status})` : 'Not submitted'}</td>
                     <td>
                       {o.status === 'payment_pending' && (
-                        <button type="button" className="btn btn-sm btn-primary" onClick={() => setPayOrder(o)}>Pay via UPI / Submit UTR</button>
+                        <button type="button" className="btn btn-sm btn-primary" onClick={() => openPayOrder(o)}>Pay via UPI / Submit UTR</button>
                       )}
                       {o.invoice && (
                         <button type="button" className="btn btn-sm btn-outline-secondary ms-1" onClick={() => setInvoiceView(o)}>Invoice</button>
