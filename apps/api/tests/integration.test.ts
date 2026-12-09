@@ -551,11 +551,16 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
       headers: { Origin: origin, Cookie: saCookie, 'X-CSRF-Token': saCsrf },
     });
     assert.equal(delCustRes.status, 200);
-    assert.equal(((await delCustRes.json()) as { data: { userDeleted: boolean } }).data.userDeleted, true);
+    assert.equal(((await delCustRes.json()) as { data: { id: string } }).data.id, reg2Body.customer.id);
 
     const detailAfterDel = await fetch(`${baseUrl}/api/v1/super-admin/customers/${reg2Body.customer.id}`, {
       headers: { Cookie: saCookie },
     });
     assert.equal(detailAfterDel.status, 404);
+
+    const sessionAfterDel = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { Cookie: reg2Cookie },
+    });
+    assert.equal(sessionAfterDel.status, 401);
   });
 });

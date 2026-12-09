@@ -322,14 +322,27 @@ saasSuperAdminRouter.delete('/customers/:id', async (req, res, next) => {
       await tx.saaSSubscription.deleteMany({ where: { customerId: customer.id } });
       await tx.customer.delete({ where: { id: customer.id } });
 
-      const [memberships, audits, modules] = await Promise.all([
+      const [memberships, audits, platformAudits, modules] = await Promise.all([
         tx.schoolMembership.count({ where: { userId: customer.userId } }),
         tx.auditLog.count({ where: { actorId: customer.userId } }),
+        tx.platformAuditLog.count({ where: { actorId: customer.userId } }),
         tx.schoolModuleRecord.count({ where: { createdById: customer.userId } }),
       ]);
-      const userDeleted = memberships === 0 && audits === 0 && modules === 0;
+      const userDeleted = memberships === 0 && audits === 0 && platformAudits === 0 && modules === 0;
       if (userDeleted) {
         await tx.user.delete({ where: { id: customer.userId } });
+      } else {
+        // PlatformAuditLog/AuditLog triggers forbid ON DELETE SET NULL; disable and anonymize to free email for re-signup.
+        await tx.user.update({
+          where: { id: customer.userId },
+          data: {
+            status: 'deactivated',
+            email: `deleted-${customer.userId}@deleted.invalid`,
+            name: 'Deleted Customer',
+            passwordHash: 'deleted-account',
+            authVersion: { increment: 1 },
+          },
+        });
       }
 
       await recordPlatformAudit(tx, {
