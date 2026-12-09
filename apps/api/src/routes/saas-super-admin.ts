@@ -957,7 +957,17 @@ async function deleteAuditLogs(where: Prisma.PlatformAuditLogWhereInput) {
   } catch {
     // Drop legacy append-only trigger if production DB has not run migration 0006 yet.
     await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS platform_audit_logs_append_only ON "PlatformAuditLog"').catch(() => undefined);
-    return prisma.platformAuditLog.deleteMany({ where });
+    try {
+      return await prisma.platformAuditLog.deleteMany({ where });
+    } catch (err) {
+      if (err instanceof Error && /append-only/i.test(err.message)) {
+        throw Object.assign(new Error('Audit log deletion is blocked by the database append-only trigger. Run migration 0006 as the database owner.'), {
+          status: 409,
+          code: 'AUDIT_LOG_APPEND_ONLY',
+        });
+      }
+      throw err;
+    }
   }
 }
 
