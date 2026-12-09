@@ -101,10 +101,12 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
 .nav-link i { font-size: 17px; }
 .nav-link:hover { background: var(--surface-soft); color: var(--accent-ink); }
 .nav-link.selected, .nav-link.selected i { background: var(--accent-soft); color: var(--accent-ink); }
-.help-card { background: var(--canvas); border-color: var(--line); }
-.help-card b { font-size: 13px; }
-.help-card p, .help-card button { font-size: 12px; }
-.help-card button, .text-button, .table-footer button { color: var(--accent-ink); font-size: 12px; }
+.help-card { background: var(--canvas); border-color: var(--line); margin: 6px 2px 8px; padding: 8px 10px; border-radius: 8px; }
+.help-icon { display: inline-block; font-size: 13px; margin: 0 5px 0 0; vertical-align: -1px; }
+.help-card b { font-size: 11px; line-height: 1.2; }
+.help-card p { font-size: 10px; margin: 2px 0 4px; line-height: 1.3; }
+.help-card button { color: var(--accent-ink); font-size: 10px; }
+.text-button, .table-footer button { color: var(--accent-ink); font-size: 12px; }
 
 .breadcrumb { font-size: 13px; color: var(--muted); }
 .breadcrumb b { color: var(--ink); }
