@@ -151,7 +151,7 @@ export function CustomersSection({ onToast }: { onToast: (msg: string, tone?: 'i
     <div className="card-panel">
       <div className="panel-head">
         <div><h2>Customers</h2><p>Search registered buyers, WhatsApp numbers, and subscription status.</p></div>
-        <input className="form-control form-control-sm" style={{ width: 280 }} placeholder="Search name, company, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="form-control form-control-sm" style={{ width: 'min(280px, 100%)' }} placeholder="Search name, company, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="table-responsive">
         <table className="table align-middle">
@@ -351,7 +351,7 @@ export function PlansCouponsSection({ onToast }: { onToast: (msg: string, tone?:
             <div className="mb-3"><label className="form-label small">Description</label><input name="description" className="form-control" /></div>
             <div className="mb-3"><label className="form-label small">Features (one per line)</label><textarea name="features" className="form-control" rows={3} placeholder="WhatsApp key delivery&#10;Priority support" /></div>
             <div className="form-check mb-3"><input className="form-check-input" type="checkbox" name="isPublic" defaultChecked id="pubCheck" /><label className="form-check-label small" htmlFor="pubCheck">Show on public pricing page</label></div>
-            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowPlanModal(false)}>Cancel</button><button className="btn btn-primary">Save Plan</button></div>
+            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setShowPlanModal(false)}>Cancel</button><button className="btn btn-primary">Save Plan</button></div>
           </form>
         </div>
       )}
@@ -366,7 +366,7 @@ export function PlansCouponsSection({ onToast }: { onToast: (msg: string, tone?:
               <div><label className="form-label small">Discount Value</label><input name="discountValue" type="number" className="form-control" min={1} required /></div>
             </div>
             <div className="mb-3"><label className="form-label small">Max Redemptions (optional)</label><input name="maxRedemptions" type="number" className="form-control" min={1} /></div>
-            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowCouponModal(false)}>Cancel</button><button className="btn btn-primary">Create Coupon</button></div>
+            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setShowCouponModal(false)}>Cancel</button><button className="btn btn-primary">Create Coupon</button></div>
           </form>
         </div>
       )}
@@ -484,7 +484,7 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
     <div className="card-panel">
       <div className="panel-head">
         <div><h2>Orders & UPI Verification</h2><p>Verify incoming UPI UTR references to activate subscriptions and trigger WhatsApp key delivery.</p></div>
-        <select className="form-select form-select-sm" style={{ width: 200 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        <select className="form-select form-select-sm" style={{ width: 'min(200px, 100%)' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
           <option value="">All statuses</option>
           <option value="payment_pending">Pending payment</option>
           <option value="paid">Paid</option>
@@ -534,7 +534,7 @@ export function OrdersSection({ onToast }: { onToast: (msg: string, tone?: 'info
               </select>
             </div>
             <div className="mb-3"><label className="form-label small">Verification Note / Reason</label><input name="reason" className="form-control" defaultValue="Verified against bank statement" required /></div>
-            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setConfirmingOrder(null)}>Cancel</button><button className="btn btn-success">Confirm Payment & Notify WhatsApp</button></div>
+            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setConfirmingOrder(null)}>Cancel</button><button className="btn btn-success">Confirm Payment & Notify WhatsApp</button></div>
           </form>
         </div>
       )}
@@ -648,7 +648,7 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
         <div className="panel-head">
           <div><h2>ECDSA P-256 License Registry</h2><p>Issue, inspect, renew, transfer, or revoke signed licenses.</p></div>
           <div className="d-flex gap-2 flex-wrap">
-            <input className="form-control form-control-sm" style={{ width: 220 }} placeholder="Search Installation ID / Key No…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="form-control form-control-sm" style={{ width: 'min(220px, 100%)' }} placeholder="Search Installation ID / Key No…" value={q} onChange={(e) => setQ(e.target.value)} />
             <button className="btn btn-outline-primary btn-sm" onClick={() => setShowTransferModal(true)}>Transfer Key</button>
             <button className="btn btn-primary btn-sm" onClick={() => setShowIssueModal(true)}><i className="bi bi-key me-1" /> Issue License</button>
           </div>
@@ -731,7 +731,7 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
               <div><label className="form-label small">Custom Expiry Date (optional)</label><input name="customDate" type="date" className="form-control" /></div>
             </div>
             <div className="mb-3"><label className="form-label small">Reason</label><input name="reason" className="form-control" defaultValue="Issued from Super Admin Console" /></div>
-            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowIssueModal(false)}>Cancel</button><button className="btn btn-primary">Sign & Deliver</button></div>
+            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setShowIssueModal(false)}>Cancel</button><button className="btn btn-primary">Sign & Deliver</button></div>
           </form>
         </div>
       )}
@@ -750,7 +750,7 @@ export function LicensesSection({ onToast }: { onToast: (msg: string, tone?: 'in
               </select>
             </div>
             <div className="mb-3"><label className="form-label small">Reason</label><input name="reason" className="form-control" defaultValue="Device migration" /></div>
-            <div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => setShowTransferModal(false)}>Cancel</button><button className="btn btn-primary">Verify & Issue Replacement</button></div>
+            <div className="d-flex justify-content-end gap-2 flex-wrap"><button type="button" className="btn btn-light" onClick={() => setShowTransferModal(false)}>Cancel</button><button className="btn btn-primary">Verify & Issue Replacement</button></div>
           </form>
         </div>
       )}
@@ -869,7 +869,7 @@ export function WhatsAppSection({ onToast }: { onToast: (msg: string, tone?: 'in
           <hr />
           <form onSubmit={(e) => void simulateInbound(e)}>
             <div className="small fw-bold mb-2">Simulate Customer Inbound Reply (Test Installation ID / STATUS)</div>
-            <div className="d-flex gap-2">
+            <div className="d-flex gap-2 flex-wrap">
               <input name="fromNumber" className="form-control form-control-sm mono" placeholder="+919876543210" required />
               <input name="text" className="form-control form-control-sm mono" placeholder="AKAI-INST-1234-ABCD-5678" required />
               <button className="btn btn-outline-secondary btn-sm">Simulate</button>

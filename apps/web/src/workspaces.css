@@ -61,7 +61,24 @@
 :root { --ink: #171717; --muted: #626262; --line: #e5e5e5; --purple: #3b82f6; --purple-dark: #2563eb; --canvas: #f5f5f5; --surface: #fff; --surface-soft: #f0f0f0; --accent-soft: #eaf2ff; --accent-ink: #1d4ed8; --shadow: none; }
 :root[data-theme='dark'] { --ink: #f2f3f5; --muted: #a2a6af; --line: #34363c; --purple: #7da8ff; --purple-dark: #5b8ff0; --canvas: #17181b; --surface: #202124; --surface-soft: #292a2e; --accent-soft: #263449; --accent-ink: #9fc0ff; --shadow: none; }
 
+html, body { overflow-x: hidden; }
 body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16px; }
+.main-content { min-width: 0; }
+.panel, .stat-card, .workspace-panel { min-width: 0; }
+.panel-heading { flex-wrap: wrap; gap: 10px; }
+.action-pair, .dialog-actions, .table-footer { flex-wrap: wrap; gap: 8px; }
+.table-footer { align-items: center; }
+.filters-row { flex-wrap: wrap; }
+.filters-row .form-label { flex: 1 1 180px; min-width: 0; }
+.form-dialog { max-height: calc(100dvh - 32px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mobile-menu-btn, .mobile-nav-close {
+  display: none; align-items: center; justify-content: center;
+  width: 38px; height: 38px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-size: 18px; flex-shrink: 0;
+}
+.mobile-nav-close { margin-left: auto; width: 32px; height: 32px; font-size: 14px; }
+.sidebar-backdrop { display: none; }
 .sidebar, .topbar, .profile, .school-switch, .profile-menu, .panel, .workspace-panel, .form-dialog, .login-card { background: var(--surface); color: var(--ink); border-color: var(--line); box-shadow: var(--shadow); }
 .panel, .workspace-panel, .login-card, .form-dialog, .school-switch { border-radius: 12px; }
 .stat-card { background: var(--canvas); border: 0; border-radius: 12px; box-shadow: none; min-height: 156px; padding: 19px; }
@@ -205,26 +222,61 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
 :root[data-theme='dark'] .alert-warning { --bs-alert-color: #e6cf98; --bs-alert-bg: #3a3222; --bs-alert-border-color: #5c4d2b; }
 :root[data-theme='dark'] .alert-danger { --bs-alert-color: #edaaaa; --bs-alert-bg: #40262a; --bs-alert-border-color: #63343a; }
 
-@media (max-width: 1000px) {
-  .report-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .import-grid { grid-template-columns: 1fr 1fr; }
+@media (max-width: 1100px) {
+  .content-grid, .bottom-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (max-width: 720px) {
-  .brand { font-size: 20px; }
-  .nav-link { height: 42px; }
-  .topbar { height: 58px; padding-inline: 14px; }
-  .top-actions { gap: 7px; }
+@media (max-width: 1000px) {
+  .report-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .import-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+  .mobile-menu-btn, .mobile-nav-close { display: inline-flex; }
+  .sidebar-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 25;
+    background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(2px);
+  }
+  .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 30;
+    width: min(280px, 84vw); padding: 18px 14px calc(14px + env(safe-area-inset-bottom));
+    transform: translateX(-100%); transition: transform .2s ease;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
+  }
+  .sidebar.open { transform: translateX(0); }
+  .brand { padding: 0 6px; font-size: 20px; }
+  .brand > span:not(.brand-mark), .brand small, .school-copy, .school-switch > i, .side-label, .nav-link span, .help-card, .profile > span:nth-child(2), .profile > i { display: flex; }
+  .brand > span:not(.brand-mark) { display: block; }
+  .brand small, .side-label, .help-card { display: block; }
+  .nav-link span { display: inline; }
+  .school-switch { justify-content: flex-start; padding: 10px; margin: 20px 2px 18px; }
+  .school-monogram { width: 36px; }
+  .module-nav { align-items: stretch; }
+  .nav-link { width: 100%; height: 44px; justify-content: flex-start; padding: 0 12px; }
+  .nav-link i { font-size: 16px; }
+  .profile { justify-content: flex-start; padding: 14px 7px 2px; }
+  .main-content { margin-left: 0; width: 100%; }
+  .topbar { position: sticky; top: 0; z-index: 20; height: 56px; padding-inline: 12px; gap: 8px; }
+  .breadcrumb { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .breadcrumb b { overflow: hidden; text-overflow: ellipsis; }
+  .top-actions { gap: 7px; flex-shrink: 0; }
+  .date-label { display: inline-flex; padding: 7px 9px; min-width: 36px; min-height: 36px; justify-content: center; }
+  .date-text { display: none; }
   .theme-toggle { padding: 7px 8px; min-width: 36px; min-height: 36px; justify-content: center; }
   .theme-toggle span { display: none; }
-  .login-theme-toggle { right: 16px; top: 16px; }
+  .login-theme-toggle { right: 14px; top: 14px; }
+  .page-wrap { padding: 18px 14px 32px; }
+  .welcome-row { flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
+  .welcome-row p { max-width: none; }
+  .invite-btn { font-size: 13px; padding: 9px 14px; }
   .welcome-row h1, .module-page > h1 { font-size: 24px; }
   .welcome-row p, .module-subtitle { font-size: 13px; }
-  .stat-grid { gap: 12px; }
-  .stat-card { padding: 14px; min-height: 136px; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat-card { padding: 14px; min-height: 126px; }
   .stat-label { font-size: 12px; }
-  .stat-value { font-size: 23px; }
+  .stat-value { font-size: 22px; }
   .stat-foot { font-size: 11px; }
+  .panel-heading { padding: 14px; }
   .panel-heading h2 { font-size: 14px; }
   .panel-heading p { font-size: 11px; }
   .table thead th { font-size: 10px; }
@@ -232,21 +284,39 @@ body, .login-shell { background: var(--canvas); color: var(--ink); font-size: 16
   .student-cell b { font-size: 12px; }
   .student-cell small { font-size: 11px; }
   .status-pill { font-size: 10px; }
-  .workspace-heading { align-items: flex-start; gap: 12px; }
-  .workspace-heading .btn { padding: 7px 9px; }
-  .workspace-toolbar { align-items: flex-start; gap: 10px; flex-direction: column; }
+  .search-input { margin: 0 14px 12px; width: calc(100% - 28px); }
+  .filters-row { padding: 2px 14px 12px; gap: 10px; }
+  .workspace-heading { align-items: flex-start; gap: 10px; }
+  .workspace-heading .btn { padding: 8px 11px; }
+  .workspace-note { margin: 0 14px 12px; }
+  .workspace-toolbar { align-items: stretch; gap: 10px; flex-direction: column; padding: 0 14px 12px; }
   .workspace-toolbar .form-control { width: 100%; }
-  .workspace-form-grid, .settings-form { grid-template-columns: 1fr; }
+  .workspace-form-grid, .settings-form, .form-row { grid-template-columns: minmax(0, 1fr); }
+  .settings-form { padding: 2px 14px 16px; }
   .wide-field, .settings-form .dialog-actions { grid-column: auto; }
-  .report-cards { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .report-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .report-heading { align-items: flex-start; gap: 10px; }
-  .report-heading .btn { padding: 7px 8px; }
-  .import-grid { grid-template-columns: 1fr; }
+  .report-heading .btn { padding: 8px 11px; }
+  .import-grid { grid-template-columns: minmax(0, 1fr); }
   .import-card { min-height: unset; }
   .import-card p { margin-bottom: 15px; }
+  .form-control, .form-select { font-size: 16px; }
+}
+
+@media (max-width: 480px) {
+  .login-shell { padding: 60px 12px 24px; }
+  .login-card { width: 100%; padding: 22px 18px; }
+  .modal-backdrop-custom { padding: 10px; }
+  .form-dialog { padding: 6px 14px 16px; max-height: calc(100dvh - 20px); }
+  .dialog-actions { flex-direction: column-reverse; }
+  .dialog-actions .btn { width: 100%; }
+}
+
+@media (max-width: 399px) {
+  .stat-grid, .report-cards { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .theme-toggle, body { transition: none; }
+  .theme-toggle, body, .sidebar { transition: none; }
 }

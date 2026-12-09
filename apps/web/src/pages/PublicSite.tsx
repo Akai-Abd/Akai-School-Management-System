@@ -227,7 +227,7 @@ export function PublicSite({
           </div>
 
           <div className="d-flex gap-2 align-items-center mt-3 flex-wrap">
-            <input className="form-control form-control-sm mono" style={{ width: 220 }} placeholder="Have a coupon code?" value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} />
+            <input className="form-control form-control-sm mono" style={{ width: 'min(220px, 100%)', flex: '1 1 160px' }} placeholder="Have a coupon code?" value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} />
             <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => void validateCoupon()}>Apply Coupon</button>
             {couponMsg && <span className={`small ${appliedCoupon ? 'text-success' : 'text-danger'}`}>{couponMsg}</span>}
           </div>

@@ -38,6 +38,16 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [section, setSection] = useState<SectionKey>('overview');
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'danger' } | null>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -87,17 +97,30 @@ export default function App() {
 
   return (
     <div className="admin-frame">
-      <aside className="sidebar">
+      {mobileNavOpen && <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} aria-hidden="true" />}
+      <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}>
         <div className="brand-row">
           <span className="brand-mark">A</span>
           <div>
             <div>Akai SaaS</div>
             <div className="small text-secondary fw-normal" style={{ fontSize: 11 }}>Super Admin Control</div>
           </div>
+          <button
+            type="button"
+            className="mobile-nav-close ms-auto"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <i className="bi bi-x-lg" />
+          </button>
         </div>
         <nav className="nav-list">
           {NAV_ITEMS.map((item) => (
-            <button key={item.key} className={`nav-item ${section === item.key ? 'active' : ''}`} onClick={() => { setToast(null); setSection(item.key); }}>
+            <button
+              key={item.key}
+              className={`nav-item ${section === item.key ? 'active' : ''}`}
+              onClick={() => { setToast(null); setSection(item.key); setMobileNavOpen(false); }}
+            >
               <i className={`bi ${item.icon}`} />
               <span>{item.label}</span>
             </button>
@@ -113,10 +136,26 @@ export default function App() {
       </aside>
       <main className="main-area">
         <header className="topbar">
-          <div className="fw-bold">{NAV_ITEMS.find((n) => n.key === section)?.label}</div>
-          <div className="d-flex align-items-center gap-2">
-            <span className="badge-pill badge-info">{me.platformRole?.replace('_', ' ')}</span>
-            <button className="btn btn-sm btn-outline-secondary" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+            >
+              <i className="bi bi-list" />
+            </button>
+            <div className="fw-bold text-truncate">{NAV_ITEMS.find((n) => n.key === section)?.label}</div>
+          </div>
+          <div className="d-flex align-items-center gap-2 flex-shrink-0">
+            <span className="badge-pill badge-info admin-role-badge">{me.platformRole?.replace('_', ' ')}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+            >
               <i className={`bi ${theme === 'light' ? 'bi-moon-stars' : 'bi-sun'}`} />
             </button>
           </div>

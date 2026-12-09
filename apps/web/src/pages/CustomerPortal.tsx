@@ -182,7 +182,7 @@ export function CustomerPortal({
             <div className="eyebrow">CUSTOMER ACCOUNT · {data.customer.whatsappNumber}</div>
             <h1 className="h3 fw-bold mb-0">{data.customer.companyOrSchoolName}</h1>
           </div>
-          <div className="d-flex gap-2">
+          <div className="d-flex gap-2 flex-wrap">
             <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => setShowTransfer(true)}>Request Transfer</button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowUpgrade(true)}>
               {activeSub ? 'Renew / Change Plan' : 'Buy Subscription'}
@@ -204,8 +204,8 @@ export function CustomerPortal({
                   {activeSub.pendingInstallId && ` · Bound ID: ${activeSub.pendingInstallId}`}
                 </div>
                 {(activeSub.status === 'awaiting_installation_id' || activeSub.status === 'pending_payment') && (
-                  <form className="d-flex gap-2" onSubmit={(e) => void submitInstallId(activeSub.id, e)}>
-                    <input className="form-control form-control-sm mono" placeholder="AKAI-INST-XXXX-XXXX-XXXX" value={installIdInput} onChange={(e) => setInstallIdInput(e.target.value.toUpperCase())} required />
+                  <form className="d-flex gap-2 flex-wrap" onSubmit={(e) => void submitInstallId(activeSub.id, e)}>
+                    <input className="form-control form-control-sm mono flex-grow-1" style={{ minWidth: 180 }} placeholder="AKAI-INST-XXXX-XXXX-XXXX" value={installIdInput} onChange={(e) => setInstallIdInput(e.target.value.toUpperCase())} required />
                     <button className="btn btn-sm btn-primary">Submit ID</button>
                   </form>
                 )}
@@ -267,7 +267,7 @@ export function CustomerPortal({
 
         {invoiceView?.invoice && (
           <section className="panel p-4 mb-4">
-            <div className="d-flex justify-content-between align-items-center mb-3">
+            <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
               <div>
                 <h2 className="h5 fw-bold mb-0">Tax Invoice {invoiceView.invoice.invoiceNumber}</h2>
                 <small className="text-secondary">Issued {invoiceView.invoice.issuedAt.slice(0, 10)} · Order {invoiceView.orderNumber}</small>
@@ -302,8 +302,8 @@ export function CustomerPortal({
             </div>
             <div className="upi-box mb-3">
               <div className="small text-secondary">Payee: <b>{data.paymentInfo.upiPayeeName}</b></div>
-              <div className="d-flex justify-content-between align-items-center my-1">
-                <span className="mono fw-bold fs-6">{data.paymentInfo.upiVpa}</span>
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 my-1">
+                <span className="mono fw-bold fs-6 text-break">{data.paymentInfo.upiVpa}</span>
                 <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => void navigator.clipboard.writeText(data.paymentInfo!.upiVpa)}>Copy UPI ID</button>
               </div>
               {data.paymentInfo.bankName && (
@@ -350,7 +350,7 @@ export function CustomerPortal({
             <div className="panel-heading"><div><h2>Select Plan to Renew or Switch</h2><p>Choose your next billing cycle.</p></div><button type="button" className="close-button" onClick={() => setShowUpgrade(false)}><i className="bi bi-x-lg" /></button></div>
             <div className="d-grid gap-2">
               {plans.map((p) => (
-                <div key={p.id} className="d-flex justify-content-between align-items-center border rounded p-3">
+                <div key={p.id} className="d-flex justify-content-between align-items-center flex-wrap gap-2 border rounded p-3">
                   <div><b>{p.name}</b><div className="small text-secondary">{p.durationDays} days · {formatPaise(p.pricePaise)} + GST</div></div>
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => void createOrderForPlan(p.id, activeSub ? (p.id === activeSub.plan.id ? 'renewal' : 'upgrade') : 'new')}>Select</button>
                 </div>

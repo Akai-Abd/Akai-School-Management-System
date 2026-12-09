@@ -96,6 +96,7 @@ export default function App() {
   const [currency, setCurrency] = useState('INR');
   const [timezone, setTimezone] = useState('Asia/Kolkata');
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -107,6 +108,7 @@ export default function App() {
     const path = tabToPath(tab);
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
     setActive(tab);
+    setMobileNavOpen(false);
   }, []);
 
   useEffect(() => {
@@ -194,11 +196,12 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!profileMenuOpen && !calendarOpen) return;
+    if (!profileMenuOpen && !calendarOpen && !mobileNavOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setProfileMenuOpen(false);
         setCalendarOpen(false);
+        setMobileNavOpen(false);
       }
     };
     const onMouseDown = (e: MouseEvent) => {
@@ -212,7 +215,7 @@ export default function App() {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onMouseDown);
     };
-  }, [profileMenuOpen, calendarOpen]);
+  }, [profileMenuOpen, calendarOpen, mobileNavOpen]);
 
   async function logout() {
     setLogoutError('');
@@ -261,10 +264,19 @@ export default function App() {
 
   return (
     <div className="app-frame">
-      <aside className="sidebar">
+      {mobileNavOpen && <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} aria-hidden="true" />}
+      <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}>
         <div className="brand">
           <span className="brand-mark">a</span>
           <span>akai<span className="brand-dot">.</span><small> SCHOOL OS</small></span>
+          <button
+            type="button"
+            className="mobile-nav-close"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <i className="bi bi-x-lg" />
+          </button>
         </div>
         <div className="school-switch-wrap">
           <button
@@ -345,10 +357,21 @@ export default function App() {
       </aside>
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">
-            <button type="button" className="breadcrumb-link" onClick={() => navigate('Overview')}>School</button>
-            <i className="bi bi-chevron-right" />
-            <b>{active}</b>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+            >
+              <i className="bi bi-list" />
+            </button>
+            <div className="breadcrumb">
+              <button type="button" className="breadcrumb-link" onClick={() => navigate('Overview')}>School</button>
+              <i className="bi bi-chevron-right" />
+              <b>{active}</b>
+            </div>
           </div>
           <div className="top-actions">
             <div className="date-wrap">
@@ -363,7 +386,7 @@ export default function App() {
                   if (next && !dashboard) void loadOverview(me?.activeSchoolId ?? null);
                 }}
               >
-                <i className="bi bi-calendar3" /> {day}
+                <i className="bi bi-calendar3" /> <span className="date-text">{day}</span>
               </button>
               {calendarOpen && (
                 <div className="calendar-menu" role="dialog" aria-label="School calendar">
