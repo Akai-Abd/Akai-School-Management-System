@@ -395,9 +395,9 @@ test('API, PostgreSQL RLS, auth, attendance, and fee accounting integration', { 
     assert.equal(actRes.status, 200);
     assert.equal(((await actRes.json()) as { active: boolean }).active, true);
 
-    // Cron endpoint rejects unauthenticated calls and succeeds with valid CRON_SECRET Bearer token
+    // Cron endpoint rejects unauthenticated calls (or returns 503 if CRON_SECRET is unset) and succeeds with valid Bearer token
     const cronDenied = await fetch(`${baseUrl}/api/v1/internal/cron/run`, { method: 'POST' });
-    assert.equal(cronDenied.status, 401);
+    assert.equal(cronDenied.status, env.CRON_SECRET ? 401 : 503);
     if (env.CRON_SECRET) {
       const cronOk = await fetch(`${baseUrl}/api/v1/internal/cron/run`, {
         method: 'POST',

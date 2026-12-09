@@ -43,6 +43,7 @@ jobs:
       CORS_ORIGINS: https://akai.example.test
       SMTP_HOST: smtp.example.test
       SMTP_FROM: no-reply@example.test
+      CRON_SECRET: test-cron-secret-with-at-least-32-characters
       RUN_INTEGRATION_TESTS: "1"
 
     steps:
