@@ -16,6 +16,7 @@
 
 <p>
   <a href="#-overview">Overview</a> •
+  <a href="#-project-stats">Stats</a> •
   <a href="#-architecture">Architecture</a> •
   <a href="#-current-capabilities">Capabilities</a> •
   <a href="#-quick-start">Quick Start</a> •
@@ -57,6 +58,23 @@
 
 ---
 
+## 📊 Project Stats
+
+_Verified against the repository on 2026-12-10 (`d1788cd`)._
+
+| Metric | Current Value |
+| :--- | :--- |
+| **Workspaces & Infra** | `4` npm workspaces (`api`, `web`, `saas-admin`, `contracts`) + `1` Cloudflare Cron Worker |
+| **TypeScript Source** | `66` `.ts`/`.tsx` files (`14` web pages, `2` super-admin page modules) |
+| **API Surface** | `87` endpoints under `/api/v1` across `12` route modules + internal cron |
+| **Database Schema** | `33` Prisma models · `20` enums · `6` SQL migrations (`0001`–`0006`) |
+| **Production Bundles** | `@akai/web` `347.12 kB` JS · `@akai/saas-admin` `209.62 kB` JS (`npm run build`) |
+| **Checks & Tests** | `check:no-gateway` pass · `typecheck` pass · `npm test` `15/15` unit tests pass (`1` live DB/Redis integration suite skipped without `RUN_INTEGRATION_TESTS=1`) |
+
+> See [`docs/production-readiness.md`](docs/production-readiness.md) for the exact scope and open launch gates (`G1–G12`).
+
+---
+
 ## 🏗 Architecture
 
 ```mermaid
@@ -80,7 +98,7 @@ flowchart LR
     <td width="50%" valign="top">
 
 ### 🏫 School ERP (`apps/web`)
-- **Overview Dashboard**: Live school totals, daily metrics, and quick navigation.
+- **Overview Dashboard**: Live active student counts, daily attendance %, today's offline fee total, class count, pending invoices count, and upcoming events.
 - **Students & Admissions**: Tenant-scoped directory, admission creation, and CSV import/export.
 - **Academics & Attendance**: Classes, section rosters, and daily bulk attendance capture.
 - **Offline Fees & Ledger**:
@@ -88,19 +106,19 @@ flowchart LR
   - Idempotent staff-entered payments (`Idempotency-Key`), due-date invoice allocation, and student surplus credit.
   - **Zero Payment Gateway**: Enforced via `npm run check:no-gateway` (no online gateway dependencies or webhooks).
 - **Generic Module Workspaces**: Backed by `SchoolModuleRecord` CRUD APIs for `Staff`, `Timetable`, `Examinations`, `Homework`, `Accounting`, `Library`, `Transport`, `Hostel`, `Messages`, `Website`, and `Settings`.
-- **School Settings, Reports & Help**: Configurable school profile/timezone, reporting views, and in-app help.
+- **School Settings, Reports & Help**: Configurable school profile/timezone, installation ID lookup, reporting views, and in-app help.
 
     </td>
     <td width="50%" valign="top">
 
 ### 💼 SaaS & Licensing Platform (`apps/saas-admin` & Portal)
 - **Public Storefront**: Landing, pricing, plan comparison, coupon validation, and school registration (`apps/web`).
-- **Customer Portal**: Profile management, UPI/manual order placement, UTR submission, invoice viewing, installation ID binding, renewals, and license transfer requests.
+- **Customer Portal**: Profile management, UPI/manual order placement with QR code generation (`qrcode`), UTR submission, auto-refresh while pending, invoice viewing, Installation ID generation/binding, renewals, license transfer requests, and direct School ERP dashboard launch/exit.
 - **Super Admin Console (`apps/saas-admin`)**:
-  - **Orders & UTR Verification**: Confirm payments, issue invoices, and process refunds.
+  - **Orders & UTR Verification**: Confirm payments, issue invoices, process refunds, and delete single/bulk orders.
   - **ECDSA P-256 Licensing**: Sign, activate, validate, deactivate, renew, revoke, and approve license transfers (`k1` key rotation support).
   - **WhatsApp Automation**: Configurable `sandbox` or `meta` provider, encrypted credentials, templates, inbound webhook verification (`X-Hub-Signature-256`), and simulation tools.
-  - **Catalog & Billing**: Plans, coupons, UPI/bank configuration, customer status management, reports, and platform audit logs.
+  - **Catalog, Customers & Audit**: Plans, coupons, UPI/bank configuration, customer status & full customer data purge, reports, and platform audit log management (including single/bulk log cleanup).
 
     </td>
   </tr>
@@ -110,7 +128,7 @@ flowchart LR
 
 | Control | Implementation |
 | :--- | :--- |
-| **Database Isolation** | PostgreSQL Row-Level Security (RLS) enabled and forced via `0001_initial`–`0005_saas_whatsapp_licensing` migrations using `forTenant()` and a non-superuser `akai_app` role (no `BYPASSRLS`). |
+| **Database Isolation** | PostgreSQL Row-Level Security (RLS) enabled and forced via `0001_initial`–`0006_allow_platform_audit_delete` migrations using `forTenant()` and a non-superuser `akai_app` role (no `BYPASSRLS`). |
 | **Authentication** | Argon2id password hashing + Redis-backed `HttpOnly` sessions (`akai.sid`) with rolling 30-minute idle and 12-hour absolute expiration. |
 | **CSRF & Origin Guard** | `X-CSRF-Token` validation (`timingSafeEqual`) + strict `Origin` allowlist on all browser state-changing requests. |
 | **Password Recovery** | Single-use SHA-256 hashed reset tokens with 30-minute TTL, rate limiting, session revocation, and TLS SMTP delivery (dev console fallback outside staging/prod). |
@@ -130,8 +148,8 @@ flowchart LR
 ├── packages/
 │   └── contracts/           # Shared TypeScript contracts (@akai/contracts)
 ├── prisma/
-│   ├── schema.prisma        # 33 models (School ERP + SaaS Licensing + WhatsApp + Jobs)
-│   └── migrations/          # 0001_initial through 0005_saas_whatsapp_licensing
+│   ├── schema.prisma        # 33 models, 20 enums (School ERP + SaaS Licensing + WhatsApp + Jobs)
+│   └── migrations/          # 0001_initial through 0006_allow_platform_audit_delete
 ├── infra/
 │   └── cloudflare-cron/     # Cloudflare Worker scheduled trigger for /api/v1/internal/cron/run
 ├── docker/postgres/init/    # Local PostgreSQL bootstrap scripts
@@ -194,6 +212,7 @@ flowchart LR
 | `npm run db:migrate` | Applies pending Prisma migrations (`prisma migrate deploy`) |
 | `npm run db:studio` | Opens Prisma Studio |
 | `npm run setup:school` | CLI bootstrap for initial school & administrator |
+| `npm run user:set` | Creates or updates a `school_admin`, `customer`, or `super_admin` account via CLI |
 
 ---
 
@@ -231,14 +250,16 @@ All endpoints are mounted under `/api/v1`.
 - `GET /api/v1/customer/overview` · `PATCH /api/v1/customer/profile` · `GET /api/v1/customer/invoices/:invoiceId`
 - `POST /api/v1/customer/orders/:orderId/submit-utr` · `POST /api/v1/customer/subscriptions/:subscriptionId/installation-id`
 - `POST /api/v1/customer/subscriptions/:subscriptionId/renew` · `POST /api/v1/customer/licenses/transfer-request`
+- `POST /api/v1/customer/school/launch` · `POST /api/v1/customer/school/exit`
 
 #### Super Admin (`/api/v1/super-admin`)
 - `GET /api/v1/super-admin/overview` · `GET /api/v1/super-admin/reports` · `POST /api/v1/super-admin/scheduler/run`
+- `DELETE /api/v1/super-admin/reports/audit-logs/:id` · `POST /api/v1/super-admin/reports/audit-logs/bulk-delete` · `DELETE /api/v1/super-admin/reports/audit-logs`
 - `GET|POST /api/v1/super-admin/plans` · `PATCH|DELETE /api/v1/super-admin/plans/:id`
 - `GET|POST /api/v1/super-admin/coupons` · `PATCH /api/v1/super-admin/coupons/:id`
 - `GET|PUT /api/v1/super-admin/billing-config`
-- `GET /api/v1/super-admin/customers` · `PATCH /api/v1/super-admin/customers/:id/status`
-- `GET /api/v1/super-admin/orders` · `POST /api/v1/super-admin/orders/:id/confirm-payment` · `POST /api/v1/super-admin/orders/:id/refund`
+- `GET /api/v1/super-admin/customers` · `GET|DELETE /api/v1/super-admin/customers/:id` · `PATCH /api/v1/super-admin/customers/:id/status`
+- `GET|DELETE /api/v1/super-admin/orders` · `DELETE /api/v1/super-admin/orders/:id` · `POST /api/v1/super-admin/orders/:id/confirm-payment` · `POST /api/v1/super-admin/orders/:id/refund`
 - `GET /api/v1/super-admin/licenses` · `POST /api/v1/super-admin/licenses/issue` · `POST /api/v1/super-admin/licenses/transfer`
 - `POST /api/v1/super-admin/licenses/transfers/:transferId/approve` · `POST /api/v1/super-admin/licenses/:id/revoke` · `POST /api/v1/super-admin/licenses/:id/renew`
 - `GET|PUT /api/v1/super-admin/whatsapp/config` · `GET|POST /api/v1/super-admin/whatsapp/templates`
@@ -271,7 +292,7 @@ All endpoints are mounted under `/api/v1`.
 ### Render Blueprint (`render.yaml`)
 `render.yaml` provisions a preview deployment in `APP_MODE=saas` with:
 1. **`akai-school-management-system`** — Node web service building `@akai/contracts`, Prisma Client, `@akai/api`, and serving `@akai/web` (`/api/v1/readyz` health check).
-2. **`akai-saas-admin`** — Static site publishing `apps/saas-admin/dist` with SPA rewrites.
+2. **`akai-saas-admin`** — Static site publishing `apps/saas-admin/dist` with SPA rewrites (`VITE_API_BASE` configured per deployment).
 3. **`akai-school-sessions`** — Free Redis-compatible Key Value store.
 
 > [!NOTE]

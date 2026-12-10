@@ -11,7 +11,7 @@
 | Owners | Product (scope), Engineering lead (architecture), Operations (deployment, billing desk), Legal (privacy) |
 
 > [!NOTE]
-> **Repository State Sync (2026-12-09):** This PRD defines the full 19-module (`M01–M19`) and 12-gate (`G1–G12`) production target. For the exact current implementation status, cleaned architecture, verified test/build results, and remaining gaps against this PRD, see [`PROJECT_STATUS.md`](PROJECT_STATUS.md) and [`docs/production-readiness.md`](docs/production-readiness.md).
+> **Repository State Sync:** This PRD defines the full 19-module (`M01–M19`) and 12-gate (`G1–G12`) production target. For current implementation status, verified build/test stats, and remaining gaps against this PRD, see [`README.md`](README.md) and [`docs/production-readiness.md`](docs/production-readiness.md).
 
 ## Summary
 
