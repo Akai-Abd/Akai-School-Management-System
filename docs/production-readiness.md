@@ -1,6 +1,6 @@
 # Production readiness tracker
 
-This tracker separates product requirements in [the Production PRD v3.0](../Akai-School-Management-System.md) from evidence actually present in this repository. A feature being described in the PRD is not evidence that the feature is implemented or accepted.
+This tracker separates product requirements in the Production PRD v3.0 from evidence actually present in this repository. A feature being described in the PRD is not evidence that the feature is implemented or accepted.
 
 ## Delivered in the current repository
 
