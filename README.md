@@ -60,7 +60,7 @@
 
 ## 📊 Project Stats
 
-_Verified against the repository on 2026-12-10 (`d1788cd`)._
+_Verified against the repository on 2026-12-10._
 
 | Metric | Current Value |
 | :--- | :--- |
